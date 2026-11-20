@@ -113,6 +113,12 @@ public interface ChargingOrderMapper {
                  @Param("payTime") LocalDateTime payTime,
                  @Param("updateTime") LocalDateTime updateTime);
 
+    /** 支付 CAS 与事件来源状态保持一致，同时仍只接受 4 待支付 / 6 支付失败。 */
+    int markPaidFromStatus(@Param("id") Long id,
+                           @Param("fromStatus") Integer fromStatus,
+                           @Param("payTime") LocalDateTime payTime,
+                           @Param("updateTime") LocalDateTime updateTime);
+
     /** 钱还冻着，既没扣掉也没退回；用户充值后再支付走 {@link #markPaid} 的 {@code 6 → 5} */
     int markPayFailed(@Param("id") Long id,
                       @Param("remark") String remark,
@@ -127,6 +133,8 @@ public interface ChargingOrderMapper {
     /** 只有 {@code 1 待启动} 能取消；解冻钱包由调用方在同一个事务里完成 */
     int markCancelled(@Param("id") Long id,
                       @Param("updateTime") LocalDateTime updateTime);
+
+    int closeAbnormal(@Param("id") Long id, @Param("updateTime") LocalDateTime updateTime);
 
     /** 用「钱还冻着的状态集」而不是固定的 from。集合必须传 {@code OrderStatus.holdingMoneyCodes()}，不是 {@code holdingConnectorCodes()}（后者漏掉 4 和 6） */
     int markAbnormal(@Param("id") Long id,

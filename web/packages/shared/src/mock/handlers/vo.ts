@@ -538,6 +538,7 @@ export function toMemberOrderVo(row: DbOrder): ChargingOrderVO {
     stationId: row.stationId,
     plateNo: row.plateNo,
     createTime: tsRequired(row.createTime),
+    settleTime: ts(row.settleTime),
     startTime: ts(row.startTime),
     endTime: ts(row.endTime),
     totalEnergyKwh: row.totalEnergyKwh,

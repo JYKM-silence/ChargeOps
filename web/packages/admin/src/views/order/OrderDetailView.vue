@@ -25,7 +25,7 @@
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ORDER_STATUS,
   PERIOD_TYPE,
@@ -47,7 +47,7 @@ import {
   whyNot,
 } from '@chargeops/shared'
 import type { AdminOrderDetailVO, ChargingSegmentVO, OrderAction } from '@chargeops/shared'
-import { getOrder, settleOrder } from '@/api/order'
+import { closeAbnormalOrder, getOrder, settleOrder } from '@/api/order'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import PagePanel from '@/components/PagePanel.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -122,7 +122,7 @@ onBeforeUnmount(stopTicker)
 
 const payRemainMs = computed(() =>
   order.value?.status === ORDER_STATUS.PENDING_PAY
-    ? pendingPayRemainMs(order.value.createTime, now.value)
+    ? pendingPayRemainMs(order.value.settleTime, now.value)
     : null,
 )
 
@@ -133,6 +133,34 @@ const endOpen = ref(false)
 const refundOpen = ref(false)
 
 const { pending: settling, run: runSettle } = useSubmitLock({ throttleMs: 500 })
+const { pending: closing, run: runClose } = useSubmitLock()
+
+async function doCloseAbnormal(): Promise<void> {
+  const selected = order.value
+  if (!selected || selected.status !== ORDER_STATUS.ABNORMAL || loading.value) return
+  const selectedId = String(selected.id)
+  if (selectedId !== orderId.value) return
+
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '确认免收订单 ' + selected.orderNo + ' 的费用并解冻资金。请填写核对依据和关单原因。',
+      '异常订单免收费用关单',
+      {
+        inputValidator: (reason: string) =>
+          (!!reason?.trim() && reason.trim().length <= 200) || '请填写1至200字原因',
+        confirmButtonText: '确认免收并解冻',
+      },
+    )
+    if (selectedId !== orderId.value) return
+    const outcome = await runClose(() => closeAbnormalOrder(selectedId, value.trim()))
+    if (outcome.status === 'done') {
+      ElMessage.success('已关单并解冻资金，原因已记录')
+      await load()
+    }
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') throw e
+  }
+}
 
 /**
  * ★ 结算失败**不是死路**：后端在电价规则有缺口时抛异常并整体回滚，
@@ -285,6 +313,7 @@ function copyOrderNo(): void {
               {{ act.label }}
             </el-button>
           </el-tooltip>
+          <el-button v-if="!loading && order?.status === ORDER_STATUS.ABNORMAL" size="small" type="danger" plain :loading="closing" @click="doCloseAbnormal">免收费用关单</el-button>
         </div>
       </template>
 

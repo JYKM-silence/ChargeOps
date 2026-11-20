@@ -51,6 +51,8 @@ public class ChargingOrderVO implements Serializable {
 
     private LocalDateTime endTime;
 
+    private LocalDateTime settleTime;
+
     private BigDecimal totalEnergyKwh;
 
     /** 应付。 未结算时为 null */
@@ -71,6 +73,7 @@ public class ChargingOrderVO implements Serializable {
                 .createTime(order.getCreateTime())
                 .startTime(order.getStartTime())
                 .endTime(order.getEndTime())
+                .settleTime(order.getSettleTime())
                 .totalEnergyKwh(order.getTotalEnergyKwh())
                 .totalAmount(order.getTotalAmount())
                 .payAmount(order.getPayAmount())

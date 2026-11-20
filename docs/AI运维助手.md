@@ -19,6 +19,7 @@ docker compose up -d --wait pgvector
 1. 问「E-021 是什么意思？请列出排查步骤。」查看回答和本轮召回的手册片段。
 2. 在同一对话追问「那第二步怎么做？」观察助手是否利用前文补全检索问题。
 3. 问「查一下 ID 为 1 的充电桩，最近的通信中断恢复了吗？」查看模型根据告警记录给出的回答。
+4. 请助手为这起通信异常准备工单草稿。核对桩号、告警、标题和处理描述后，点击「确认创建工单」，再到工单列表查看单号。
 
 设备状态和告警来自 ChargeOps 数据库，现有演示集包含预置记录。
 
@@ -36,15 +37,16 @@ docker compose up -d --wait pgvector
 | `getPileStatus(pileId)` | 查询设备状态、充电枪状态和最后一次心跳记录 |
 | `getRecentAlarms(pileId)` | 查询近期告警及其恢复状态 |
 | `findSimilarResolvedTickets(alarmCode)` | 查询关联同一故障码且已完成的工单，供排查时参考 |
-| `createMaintenanceTicket(chargerId, title, content, alarmId)` | 校验目标桩和关联告警，将新工单写入数据库，初始状态为待处理 |
+| `draftMaintenanceTicket` | 校验目标桩和关联告警，准备当前问答的工单草稿 |
 
-工具的调用顺序由模型按问题决定。建单工具会写数据库，触发后直接创建待处理工单。[OpsTools.java](../src/main/java/com/chargeops/ai/OpsTools.java)
+工具的调用顺序由模型按问题决定。问答成功后，返回可预览的草稿，有效期为 30 分钟。确认接口从员工登录上下文取得身份，在一个 MySQL 事务内锁定本人的草稿、创建工单并保存单号。确认请求超时后可重试，同一草稿返回已创建的单号。
 
 ## 接口与评估
 
 | 管理端接口 | 用途 |
 | --- | --- |
-| `POST /api/admin/ai-ops/chat` | 提问，用上一次响应里的 `sessionId` 继续同一会话 |
+| `POST /api/admin/ai-ops/chat` | 提问，用上一次响应里的 `sessionId` 继续同一会话，并返回可选的 `ticketDraft` |
+| `POST /api/admin/ai-ops/ticket-drafts/{draftId}/confirm` | 确认本人草稿，返回正式工单单号 |
 | `GET /api/admin/ai-ops/knowledge/search?query=E-021` | 查看向量检索命中的片段 |
 | `POST /api/admin/ai-ops/knowledge/reload` | 用随应用提供的 Markdown 重建索引 |
 

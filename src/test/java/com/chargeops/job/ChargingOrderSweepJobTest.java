@@ -523,7 +523,8 @@ class ChargingOrderSweepJobTest {
         assertThat(statusOf(order.getId()))
                 .as("前置条件：它已经被扫成 6 了").isEqualTo(OrderStatus.PAY_FAILED);
 
-        // ★ 用户在订单详情页点「重新支付」走的就是这一步
+        // 模拟车主在订单详情页登录后点击「重新支付」。
+        BaseContext.setCurrentId(memberId);
         orderService.pay(order.getId());
 
         // ★ markPaid 的谓词是 status IN (4, 6) —— 6 本来就在支持范围内
@@ -601,6 +602,11 @@ class ChargingOrderSweepJobTest {
      * 在别处看起来像是「查不到数据」这个合法结果。
      */
     private static final class FailOnOrderService implements ChargingOrderService {
+
+        @Override
+        public void closeAbnormal(Long id, String reason) {
+            throw new UnsupportedOperationException("扫描任务不应人工关单");
+        }
 
         private final ChargingOrderService delegate;
 

@@ -167,21 +167,14 @@ export function formatCountdown(ms: number | null | undefined): string {
 /** 待支付订单的存活窗口：**15 分钟**，与后端定时任务口径一致（事实 4）。 */
 export const PENDING_PAY_TIMEOUT_MS = 15 * 60 * 1000
 
-/**
- * 从「订单创建时间 + 15 分钟」算出剩余毫秒。
- *
- * ★ 为什么用 `createTime` 而不是某个 `expireTime` 字段：后端**没有**返回过期时间，
- *   它的超时是定时任务按 `create_time < now() - 15min` 扫出来的（5 分钟一轮），
- *   所以「过期时刻」在前端只能由创建时间推算。也因此**到点不等于立刻变状态** ——
- *   最长可能晚 5 分钟才被扫到，UI 文案要说「预计」，不能说「已超时，正在关闭」。
- */
+/** 从结算时刻计算预计剩余支付时间；状态由后端扫描决定，缺少结算时间时不猜测。 */
 export function pendingPayRemainMs(
-  createTime: string | null | undefined,
+  settleTime: string | null | undefined,
   now = Date.now(),
 ): number | null {
-  const created = parseServerTime(createTime)
-  if (!created) return null
-  return created.getTime() + PENDING_PAY_TIMEOUT_MS - now
+  const settled = parseServerTime(settleTime)
+  if (!settled) return null
+  return settled.getTime() + PENDING_PAY_TIMEOUT_MS - now
 }
 
 /** 今天 00:00:00（本地）。订单列表默认「近 7 天」的右端点。 */

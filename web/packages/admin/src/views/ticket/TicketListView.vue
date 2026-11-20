@@ -3,7 +3,7 @@
  * 运维工单（列表）。
  *
  * 工单是「已经发生过的事」的记录，所以这个页面只做两件事：筛出来、推进状态。
- * 建单入口在 AI 助手的对话里（`source = 2`），**改标题和正文的入口故意没有** ——
+ * 员工确认 AI 助手的草稿时建单（`source = 2`），**改标题和正文的入口故意没有** ——
  * 正文会被当同类故障的历史案例召回（只召回 `status = 2` 的那些），
  * 能改就等于能篡改助手下一轮的依据。
  */
@@ -150,7 +150,7 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
 
       <p class="note">
         <CoIcon name="ai" :size="13" />
-        来源为「AI助手」的工单是助手在对话里自动建的，正文是它当时给出的处理建议。标成
+        来源为「AI助手」的工单由员工确认草稿后创建，正文记录了处理建议。标为
         <b>已完成</b> 之后，这条正文才会被当成同类故障的历史案例召回。
       </p>
 
@@ -252,7 +252,7 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
             :description="
               list.error.value || hasFilter
                 ? undefined
-                : '工单由 AI 助手在对话中自动建立。去「AI 运维助手」问一次设备故障，它会查状态、翻告警、检索历史案例并给出处理建议。'
+                : '可以在「AI 运维助手」中查询故障并生成工单草稿，核对后确认创建。'
             "
             @retry="list.error.value ? list.reload() : list.reset()"
           />

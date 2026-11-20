@@ -188,6 +188,20 @@ export function adminOrderHandlers(ctx: MockContext): RequestHandler[] {
      * ★ 不动钱：钱在建单时已经冻好了。这个端点连钱包都不碰 ——
      *   在这里「顺手」补一笔流水会让对账演示里多出一条谁也解释不了的记录。
      */
+    http.post('/api/admin/orders/:id/close-abnormal', ({ request, params }) =>
+      envelope(ctx, async () => {
+        const g = guardStaff(ctx, request)
+        if (!g.ok) return g.response
+        const body = await request.json() as { reason?: string }
+        const reason = body.reason?.trim()
+        if (!reason || reason.length > 200) return fail('请填写1至200字原因')
+        const id = pathId(params.id as string | undefined)
+        if (id === null) return fail(TEXT.ORDER_NOT_FOUND)
+        const result = ctx.db.markCancelled(id, ctx.db.now(), reason, g.ctx.staffId)
+        return result.ok ? okVoid() : fail(result.msg)
+      }),
+    ),
+
     http.post('/api/admin/orders/:id/start', ({ request, params }) =>
       envelope(ctx, async () => {
         const g = guardStaff(ctx, request)
@@ -198,7 +212,10 @@ export function adminOrderHandlers(ctx: MockContext): RequestHandler[] {
         if (id === null) return fail(TEXT.UNKNOWN_ERROR)
         if (!ctx.db.orderById(id)) return fail(TEXT.ORDER_NOT_FOUND)
 
-        const result = ctx.db.markStarted(id, toNumber(body.startMeterKwh), toNumber(body.startSoc))
+        const reported = body.startTime ? parseServerTime(body.startTime) : ctx.db.now()
+        const order = ctx.db.orderById(id)!
+        if (!reported || reported.getTime() > ctx.db.now().getTime() + 300000 || reported.getTime() < order.createTime.getTime() - 300000) return fail('开始时间超出允许范围')
+        const result = ctx.db.markStarted(id, toNumber(body.startMeterKwh), toNumber(body.startSoc), reported)
         if (!result.ok) return fail(result.msg)
         return okVoid()
       }),
@@ -214,15 +231,7 @@ export function adminOrderHandlers(ctx: MockContext): RequestHandler[] {
      *   「结束」和「挂账」必须由同一个 CAS 会话决定，分两处写会出现
      *   「end 成功了但没人去挂账」的中间态。
      *
-     * ★★ `endTime` **不校验先后关系** ★★
-     *   传一个和 `startTime` 同一秒（或更早）的时刻，`end` 会**成功**，
-     *   而失败会推迟到 `settle`（那一步才做「结束必须晚于开始」的检查）。
-     *   这是后端的真实行为，mock **不许修**：修了的话「end 成功 → settle 报
-     *   计费结束时间必须晚于开始时间」这条排查路径在演示里就永远走不到，
-     *   而那正是运维最容易踩的一个坑（设备时钟没校准）。
-     *
-     * ★ `stopReason` 可空，且 **NULL 有信息量**（设备没上报）——
-     *   事件详情里会渲染成「未上报」，见 `db.ts` 的 `describeStopReason` 复刻。
+     * 明确上报结束时间时，必须在状态变更前校验晚于开始时间。
      */
     http.post('/api/admin/orders/:id/end', ({ request, params }) =>
       envelope(ctx, async () => {
@@ -240,6 +249,9 @@ export function adminOrderHandlers(ctx: MockContext): RequestHandler[] {
         if (!ctx.db.orderById(id)) return fail(TEXT.ORDER_NOT_FOUND)
 
         const endTime = body.endTime ? parseServerTime(body.endTime) : null
+        const order = ctx.db.orderById(id)!
+        if (body.endTime && !endTime) return fail('结束时间格式错误')
+        if (endTime && order.startTime && Math.floor(endTime.getTime()/1000) <= Math.floor(order.startTime.getTime()/1000)) return fail('结束时间必须晚于开始时间')
         const result = ctx.db.markEnded(id, {
           endMeterKwh: toNumber(body.endMeterKwh) ?? 0,
           endSoc: toNumber(body.endSoc),
@@ -351,6 +363,8 @@ export function adminOrderHandlers(ctx: MockContext): RequestHandler[] {
 
         // ★ `markRefunded` 一次做完 CAS 5→7、加钱、写 `5 退款` 流水、记事件 ——
         //   和 `WalletServiceImpl.refund` 的位置关系一致（钱动在 CAS **之后**）。
+        const paid = ctx.db.orderById(id)!
+        if (amount !== null && amount > ((paid.payAmount ?? paid.totalAmount ?? 0) / 100)) return fail('退款金额不能超过订单实付金额')
         const result = ctx.db.markRefunded(id, body.amount)
         if (!result.ok) return fail(result.msg)
         return okVoid()

@@ -18,6 +18,7 @@ import com.chargeops.enumeration.OrderStatus;
 import com.chargeops.exception.BalanceNotEnoughException;
 import com.chargeops.exception.ConnectorOccupiedException;
 import com.chargeops.exception.DataConflictException;
+import com.chargeops.exception.NotFoundException;
 import com.chargeops.exception.ParamErrorException;
 import com.chargeops.mapper.ChargerMapper;
 import com.chargeops.mapper.ChargingOrderMapper;
@@ -72,7 +73,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <h2>★★ 为什么计费模板用「一条 00:00~24:00 的规则」★★</h2>
  *
  * <p>{@code start()} 的起始时刻取的是服务端 {@code now()}（设备上报的
- * 开始时刻本项目还没有字段承载）。窗口是测试运行的那一刻到
+ * 开始时刻不传时使用服务端时间）。窗口是测试运行的那一刻到
  * {@code endTime}，所以<b>窗口落在哪个电价档是不确定的</b>。
  *
  * <p>用单条覆盖 24 小时的规则，金额就与运行时刻无关：
@@ -82,6 +83,52 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @SpringBootTest
 class ChargingOrderServiceImplTest {
+
+    @Test
+    void reportedStartTimeShouldBeStoredAndInvalidTimeShouldNotChangeState() {
+        long memberId = loginAsNewMember();
+        givenBalance(memberId, "500.00");
+        Long id = givenOrder(givenUsableConnector(), null);
+        OrderStartDTO dto = startDto("1000.0000");
+        dto.setStartTime(LocalDateTime.now().plusDays(1));
+        assertThatThrownBy(() -> orderService.start(id, dto)).isInstanceOf(ParamErrorException.class);
+        assertThat(statusOf(id)).isEqualTo(OrderStatus.CREATED);
+        LocalDateTime reported = LocalDateTime.now().minusMinutes(1).withNano(0);
+        dto.setStartTime(reported);
+        orderService.start(id, dto);
+        assertThat(orderMapper.getById(id).getStartTime()).isEqualTo(reported);
+    }
+
+    @Test
+    void closingAbnormalShouldReleaseFundsOnceAndPreserveEvidence() {
+        long memberId = loginAsNewMember();
+        givenBalance(memberId, "500.00");
+        Connector connector = givenUsableConnector();
+        Long id = givenOrder(connector, null);
+        assertThatThrownBy(() -> orderService.closeAbnormal(id, "未核对"))
+                .isInstanceOf(DataConflictException.class);
+        orderService.start(id, startDto("1000.0000"));
+        orderService.end(id, endDto("900.0000", 4));
+        String evidence = orderMapper.getById(id).getRemark();
+        BaseContext.setCurrentId(1L);
+        assertThatThrownBy(() -> orderService.closeAbnormal(id, " "))
+                .isInstanceOf(ParamErrorException.class);
+        BigDecimal frozen = wallet(memberId).getFrozenAmount();
+        jdbcTemplate.update("UPDATE wallet SET frozen_amount=0 WHERE member_id=?", memberId);
+        assertThatThrownBy(() -> orderService.closeAbnormal(id, "资金不一致应回滚"))
+                .isInstanceOf(DataConflictException.class);
+        assertThat(statusOf(id)).isEqualTo(OrderStatus.ABNORMAL);
+        jdbcTemplate.update("UPDATE wallet SET frozen_amount=? WHERE member_id=?", frozen, memberId);
+        orderService.closeAbnormal(id, "核对电表故障，免收本单费用");
+        assertThat(statusOf(id)).isEqualTo(OrderStatus.CANCELLED);
+        assertAmount("500.00", wallet(memberId).getBalance(), "解冻返还");
+        assertAmount("0.00", wallet(memberId).getFrozenAmount(), "冻结清零");
+        assertThat(orderMapper.getById(id).getRemark()).isEqualTo(evidence);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM charging_order_event WHERE order_id=? AND source=4 AND operator_id=1 AND detail LIKE '%核对电表故障%'", Integer.class, id)).isEqualTo(1);
+        assertThatThrownBy(() -> orderService.closeAbnormal(id, "再次关单"))
+                .isInstanceOf(DataConflictException.class);
+        assertAmount("500.00", wallet(memberId).getBalance(), "重复关单不加钱");
+    }
 
     @Autowired
     private ChargingOrderService orderService;
@@ -644,6 +691,31 @@ class ChargingOrderServiceImplTest {
     }
 
     @Test
+    @DisplayName("支付只允许订单所属车主，拒绝时保留订单和冻结金额")
+    void paymentMustBeScopedToTheAuthenticatedMember() {
+        long ownerId = loginAsNewMember();
+        givenBalance(ownerId, "500.00");
+        Long orderId = givenOrder(givenUsableConnector(), null);
+        orderService.start(orderId, startDto("1000.0000"));
+        orderService.end(orderId, endDto("1010.0000", 1));
+        orderService.settle(orderId);
+
+        Wallet before = wallet(ownerId);
+        loginAsNewMember();
+        assertThatThrownBy(() -> orderService.pay(orderId))
+                .isInstanceOf(NotFoundException.class);
+        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.PENDING_PAY);
+        assertThat(wallet(ownerId).getBalance()).isEqualByComparingTo(before.getBalance());
+        assertThat(wallet(ownerId).getFrozenAmount()).isEqualByComparingTo(before.getFrozenAmount());
+
+        BaseContext.setCurrentId(ownerId);
+        jdbcTemplate.update("UPDATE member SET status = 0 WHERE id = ?", ownerId);
+        orderService.pay(orderId);
+        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.PAID);
+        assertAmount("0.00", wallet(ownerId).getFrozenAmount(), "订单所属车主支付后解冻");
+    }
+
+    @Test
     @DisplayName("★★ 重复支付撞订单状态的条件更新 —— 钱包的唯一索引不该被触发")
     void payTwiceShouldConflict() {
         long memberId = loginAsNewMember();
@@ -659,7 +731,8 @@ class ChargingOrderServiceImplTest {
         // ★ 这一步必须在订单侧就被挡住。要是让它走到钱包，
         //   撞的是 uk_txn_order_type，那个异常抛出时事务已经被标记回滚了
         assertThatThrownBy(() -> orderService.pay(orderId))
-                .isInstanceOf(DataConflictException.class);
+                .isInstanceOf(DataConflictException.class)
+                .hasMessage("仅待支付或支付失败的订单可以支付");
 
         assertAmount("485.00", wallet(memberId).getBalance(), "★★ 只扣一次");
     }

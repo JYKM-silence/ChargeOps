@@ -106,12 +106,14 @@ export function settleOrder(id: number | string): Promise<null> {
  *   那时候钱还没扣，要退回的是**冻结**，走的是取消 / 挂账，不是退款。
  *   按钮的可用性由 `orderRules.canDo('refund', status, 'admin')` 决定，别自己判。
  *
- * ★★ 后端只校验绝对上限（0.01 ~ 100000.00），**没有校验 ≤ 实付金额** ★★
- *   也就是说可以退超过实付的钱。前端必须自己挡 ——
- *   用 `isRefundableAmount(value, payAmount)`，误差容忍见该函数注释。
+ * 后端校验退款不超过实付；前端同步校验以便及时提示。
  */
 export function refundOrder(id: number | string, dto: OrderRefundDTO): Promise<null> {
   return http.post<null>(`${BASE}/${id}/refund`, dto)
+}
+
+export function closeAbnormalOrder(id: number | string, reason: string): Promise<null> {
+  return http.post<null>(`${BASE}/${id}/close-abnormal`, { reason })
 }
 
 /** 订单动作的返回类型别名，方便页面写函数签名。 */

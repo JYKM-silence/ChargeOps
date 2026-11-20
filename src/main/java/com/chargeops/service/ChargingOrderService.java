@@ -46,6 +46,9 @@ import java.math.BigDecimal;
  */
 public interface ChargingOrderService {
 
+    /** 人工确认免收异常订单费用并解冻资金，9 → 8，记录操作人与原因。 */
+    void closeAbnormal(Long orderId, String reason);
+
     // ---------- 车主端 ----------
 
     /**

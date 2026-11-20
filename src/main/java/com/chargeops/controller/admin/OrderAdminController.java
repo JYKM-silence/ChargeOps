@@ -1,6 +1,7 @@
 package com.chargeops.controller.admin;
 
 import com.chargeops.dto.AdminOrderPageQueryDTO;
+import com.chargeops.dto.AbnormalOrderCloseDTO;
 import com.chargeops.dto.OrderEndDTO;
 import com.chargeops.dto.OrderStartDTO;
 import com.chargeops.dto.OrderRefundDTO;
@@ -39,6 +40,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrderAdminController {
 
     private final ChargingOrderService orderService;
+
+    @PostMapping("/{id}/close-abnormal")
+    @Operation(summary = "异常订单免收费用关单", description = "人工核对后9→8，解冻资金并记录原因，不扣款")
+    public Result<Void> closeAbnormal(@PathVariable Long id,
+            @Valid @RequestBody AbnormalOrderCloseDTO dto) {
+        orderService.closeAbnormal(id, dto.getReason());
+        return Result.success();
+    }
 
     /**
      * 管理端唯一的订单取 id 入口。{@code @Valid} 在 GET 上同样生效，不要因为「没有请求体」去掉它。

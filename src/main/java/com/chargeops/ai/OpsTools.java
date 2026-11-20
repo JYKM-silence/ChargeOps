@@ -1,6 +1,5 @@
 package com.chargeops.ai;
 
-import com.chargeops.context.BaseContext;
 import com.chargeops.entity.Charger;
 import com.chargeops.entity.ChargerAlarm;
 import com.chargeops.entity.Connector;
@@ -13,9 +12,7 @@ import com.chargeops.mapper.ChargerAlarmMapper;
 import com.chargeops.mapper.ChargerMapper;
 import com.chargeops.mapper.ConnectorMapper;
 import com.chargeops.mapper.MaintenanceTicketMapper;
-import com.chargeops.utils.BizNoGenerator;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
@@ -26,7 +23,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /**
- * AI 运维助手的工具集（Tool Calling 那一层）。
+ * AI 运维助手的设备、告警和历史工单查询工具。
  *
  * <p> 模型自己决定什么时候调哪个方法、参数填什么。这意味着每个方法都是一个
  * 没有校验层的公开入口：参数是模型从用户那句自然语言里猜出来的，id 可能是它编的。
@@ -40,27 +37,9 @@ import java.util.List;
  * <p> 时间都补一个「距今多久」。模型不擅长做日期减法，而「最后心跳是 3 小时前」
  * 和「是 3 小时前的某个绝对时刻」对它判断离线与否完全是两回事。
  *
- * <p> 这个类上不需要 {@code @Transactional}：每个工具方法只做「查一下 / 写一条」，
- * 没有跨表跨资源的原子性需求，而且写操作只有一条 INSERT。不需要就别加，见
- * {@code docs/设计决策.md} 决策 21。
- *
- * <p> <b>更正</b>：这里曾经写过一条错误的警告 —— 说「加了 {@code @Transactional}
- * 会生成代理，代理之后 {@code @Tool} 读不到，工具会静默地一个都不注册」。这是错的，
- * 反编译 {@code spring-ai-model-2.0.1.jar} 核实过：
- * <ul>
- *   <li>{@code .tools(bean)} 走 {@code ToolCallbacks.from}，它内部<b>就是</b>委托给
- *       {@code MethodToolCallbackProvider} —— 不是两个并列的入口。</li>
- *   <li>后者的构造器断言里做的是
- *       {@code AopUtils.isAopProxy(obj) ? AopUtils.getTargetClass(obj) : obj.getClass()}，
- *       <b>代理会被剥到目标类</b>，方法注解照样读得到。</li>
- *   <li>真读不到时抛 {@code IllegalArgumentException}
- *       （{@code "No @Tool annotated methods found in ..."}）——
- *       是启动级别的响亮失败，不是静默。</li>
- * </ul>
  */
 @Component
 @RequiredArgsConstructor
-@Slf4j
 public class OpsTools {
 
     /** 最近告警取几条。给多了会把上下文占满，而排查一台桩看 10 条够定位到是哪类故障 */
@@ -75,7 +54,11 @@ public class OpsTools {
     private final ConnectorMapper connectorMapper;
     private final ChargerAlarmMapper alarmMapper;
     private final MaintenanceTicketMapper ticketMapper;
-    private final BizNoGenerator bizNoGenerator;
+
+    /** 草稿提议属于当前问答，同一实例不会跨请求共享。 */
+    public TicketDraftTool newTicketDraftTool() {
+        return new TicketDraftTool(chargerMapper, alarmMapper);
+    }
 
     @Tool(description = """
             查询充电桩的实时状态：桩本身的状态、型号、额定功率、最后心跳时间，
@@ -173,69 +156,6 @@ public class OpsTools {
                     ticket.getContent() == null ? "（无内容）" : ticket.getContent()));
         }
         return sb.toString();
-    }
-
-    @Tool(description = """
-            创建一条运维工单，派给运维人员处理。
-            只在已经查清故障现象、并给出建议的处理步骤之后才调用；同一个故障不要重复建单。
-            建单前先把要写进工单的内容说给用户听。""")
-    String createMaintenanceTicket(
-            @ToolParam(description = "充电桩 id，整数") Long chargerId,
-            @ToolParam(description = "工单标题，一句话，不超过 50 字") String title,
-            @ToolParam(description = "工单内容：故障现象、诊断依据、建议的处理步骤") String content,
-            @ToolParam(description = "关联的告警 id，如果这次故障来自某条告警就填；没有就不填",
-                    required = false) Long alarmId) {
-
-        if (chargerId == null || title == null || title.isBlank()) {
-            return "充电桩 id 和工单标题都不能为空，工单没有创建。";
-        }
-
-        Charger charger = chargerMapper.getById(chargerId);
-        if (charger == null) {
-            return String.format("未找到 id 为 %d 的充电桩，工单没有创建。请向用户确认 id。", chargerId);
-        }
-
-        MaintenanceTicket ticket = MaintenanceTicket.builder()
-                .ticketNo(bizNoGenerator.ticketNo())
-                .chargerId(charger.getId())
-                .stationId(charger.getStationId())
-                .alarmId(verifyAlarmId(alarmId, charger.getId()))
-                .title(title)
-                .content(content)
-                // 2 AI助手。区分来源是为了排查：AI 建的工单内容不对时，
-                // 第一嫌疑是检索没召回文档，不是运维人员理解错了
-                .source(2)
-                // 0 待处理。建单即已处理是两回事，改状态由运维在管理端点着走
-                .status(0)
-                .build();
-
-        // 四个审计字段由 @AutoFill 从 BaseContext 取当前登录的 staff id，这里不填
-        ticketMapper.insert(ticket);
-
-        log.info("AI 建单成功：ticketNo={}, chargerId={}, staffId={}",
-                ticket.getTicketNo(), charger.getId(), BaseContext.getCurrentId());
-
-        return String.format("工单已创建，单号 %s，标题《%s》，指派给 %s 的运维人员，当前状态待处理。",
-                ticket.getTicketNo(), ticket.getTitle(), charger.getName());
-    }
-
-    /**
-     * 核实模型给的告警 id。
-     *
-     * <p> 对不上就丢掉这个关联而不是拒绝建单：{@code alarm_id} 只影响
-     * 「同类故障历史」能不能召回，而工单本身是该建的。但也不能不查，
-     * 挂到别的桩的告警上会让历史记录张冠李戴，而且从数据上看不出来。
-     */
-    private Long verifyAlarmId(Long alarmId, Long chargerId) {
-        if (alarmId == null) {
-            return null;
-        }
-        ChargerAlarm alarm = alarmMapper.getById(alarmId);
-        if (alarm == null || !chargerId.equals(alarm.getChargerId())) {
-            log.warn("AI 给的告警 id 与充电桩对不上，已丢弃关联：alarmId={}, chargerId={}", alarmId, chargerId);
-            return null;
-        }
-        return alarmId;
     }
 
     /** 枚举查不到时不抛：工具方法抛出去，模型只会换个说法再撞一次 */

@@ -75,7 +75,7 @@ public class OrderController {
      */
     @PostMapping("/{id}/pay")
     @Operation(summary = "支付订单",
-            description = "仅「待支付」可支付；余额不足时订单转为「支付失败」，冻结金额不动")
+            description = "所属车主可支付「待支付」或「支付失败」的订单。余额不足时保留冻结金额")
     public Result<Void> pay(@PathVariable Long id) {
         try {
             orderService.pay(id);

@@ -278,25 +278,24 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         log.info("订单已取消：orderId={}, memberId={}", orderId, memberId);
     }
 
-    /**
-     * 这是本类唯一不调 {@code memberService.assertActive} 的车主端方法，是刻意的。
-     *
-     * <p>补上它会制造一个死结：车主被禁用时若手上有一笔 {@code 4 待支付} 的订单，
-     * {@code cancel} 会被 assertActive 挡住，{@code refund} 的 CAS 够不着 4，
-     * {@code pay} 再挡住，这笔冻结资金就没有任何一条路能出去。真正要挡的
-     * 「被禁用了还能再建单」在 {@link #create} 上。
-     */
+    /** 校验当前车主的订单归属。账号停用后仍允许结清已产生的订单。 */
     @Override
     @Transactional
     public void pay(Long orderId) {
-        ChargingOrder order = loadOrder(orderId);
+        ChargingOrder order = loadOwnedOrder(orderId, requireMemberId());
+        // markPaid 同时接受 4 待支付和 6 支付失败（充值后重付）。事件必须记录 CAS 前
+        // 读到的真实来源状态，否则 6→5 会在时间轴上伪装成 4→5。
+        OrderStatus fromStatus = OrderStatus.of(order.getStatus());
+        if (fromStatus != OrderStatus.PENDING_PAY && fromStatus != OrderStatus.PAY_FAILED) {
+            throw new DataConflictException("仅待支付或支付失败的订单可以支付");
+        }
         LocalDateTime now = LocalDateTime.now();
 
         // ① 先在订单侧抢占这一步。成功之后本单的扣款流水就不可能再被写第二次 ——
         //    uk_txn_order_type 只是最后一道防线
-        int rows = orderMapper.markPaid(orderId, now, now);
+        int rows = orderMapper.markPaidFromStatus(orderId, fromStatus.getCode(), now, now);
         if (rows == 0) {
-            throw statusConflict(order, OrderStatus.PENDING_PAY, OrderStatus.PAID);
+            throw new DataConflictException("订单状态已变化，请刷新后重试");
         }
 
         // ② 再动钱：释放本单全部冻结，再扣实付。余额不够会抛
@@ -304,7 +303,7 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         walletService.settle(order.getMemberId(), orderId,
                 order.getFrozenAmount(), order.getPayAmount());
 
-        recordEvent(orderId, OrderStatus.PENDING_PAY, OrderStatus.PAID,
+        recordEvent(orderId, fromStatus, OrderStatus.PAID,
                 OrderEventType.PAY, EventSource.USER, order.getMemberId(),
                 "实付 " + order.getPayAmount() + "，解冻 " + order.getFrozenAmount(),
                 null, now);
@@ -429,8 +428,13 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         ChargingOrder order = loadOrder(orderId);
         LocalDateTime now = LocalDateTime.now();
 
-        // 设备上报的时刻优先，缺省才用服务端时钟 —— 见 OrderEndDTO 的类注释
-        int rows = orderMapper.markStarted(orderId, now,
+        LocalDateTime startTime = dto.getStartTime() == null ? now : dto.getStartTime();
+        // 允许设备最多五分钟的时钟偏差；非法报文必须在状态变更前拒绝。
+        if (startTime.isAfter(now.plusMinutes(5))
+                || startTime.isBefore(order.getCreateTime().minusMinutes(5))) {
+            throw new ParamErrorException("开始时间必须在建单时间前五分钟至当前时间后五分钟之间");
+        }
+        int rows = orderMapper.markStarted(orderId, startTime,
                 dto.getStartMeterKwh(), dto.getStartSoc(), now);
         if (rows == 0) {
             throw statusConflict(order, OrderStatus.CREATED, OrderStatus.CHARGING);
@@ -605,7 +609,7 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         connectorMapper.incrementChargeCount(order.getConnectorId());
 
         recordEvent(orderId, OrderStatus.SETTLING, OrderStatus.PENDING_PAY,
-                OrderEventType.SETTLE, EventSource.SCHEDULED, null,
+                OrderEventType.SETTLE, EventSource.OPERATOR, currentOperatorId(),
                 "分段 " + result.segmentCount() + " 段，应付 " + result.totalAmount()
                         + "，优惠 " + discount + "，实付 " + payAmount,
                 null, now);
@@ -663,13 +667,16 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
     @Transactional
     public void markPayFailed(Long orderId, String reason) {
         LocalDateTime now = LocalDateTime.now();
+        // 车主支付接口与超时扫描任务共用此方法，按调用上下文记录真实来源。
+        Long memberId = BaseContext.getCurrentId();
+        EventSource source = memberId == null ? EventSource.SCHEDULED : EventSource.USER;
         int rows = orderMapper.markPayFailed(orderId, reason, now);
         if (rows == 0) {
             log.info("标记支付失败时订单已不在待支付状态，跳过：orderId={}", orderId);
             return;
         }
         recordEvent(orderId, OrderStatus.PENDING_PAY, OrderStatus.PAY_FAILED,
-                OrderEventType.ABNORMAL, EventSource.SCHEDULED, null, reason, null, now);
+                OrderEventType.ABNORMAL, source, null, reason, null, now);
         log.warn("订单支付失败：orderId={}, 原因={}", orderId, reason);
     }
 
@@ -1169,7 +1176,28 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         releasePackageLock(orderId, now);
 
         recordEvent(orderId, null, OrderStatus.ABNORMAL,
-                OrderEventType.ABNORMAL, EventSource.SCHEDULED, null, reason, null, now);
+                OrderEventType.ABNORMAL, EventSource.DEVICE, null, reason, null, now);
+    }
+
+    @Override
+    @Transactional
+    public void closeAbnormal(Long orderId, String reason) {
+        if (BaseContext.getCurrentId() == null) {
+            throw new UserNotLoginException();
+        }
+        if (reason == null || reason.isBlank() || reason.trim().length() > 200) {
+            throw new ParamErrorException("请填写不超过200字的免收费用关单原因");
+        }
+        ChargingOrder order = loadOrder(orderId);
+        LocalDateTime now = LocalDateTime.now();
+        if (orderMapper.closeAbnormal(orderId, now) == 0) {
+            throw statusConflict(order, OrderStatus.ABNORMAL, OrderStatus.CANCELLED);
+        }
+        releaseOrderResources(order, now);
+        releaseConnector(orderId, now);
+        recordEvent(orderId, OrderStatus.ABNORMAL, OrderStatus.CANCELLED,
+                OrderEventType.CANCEL, EventSource.OPERATOR, BaseContext.getCurrentId(),
+                "人工核对后免收费用关单：" + reason.trim(), null, now);
     }
 
     // ---------- 读写订单 + 事件 ----------

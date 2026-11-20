@@ -7,8 +7,7 @@
  *   1. **一次提问要等十几到几十秒**
  *      后端同步等模型多轮往返（带工具调用至少两轮），读超时 60 秒。
  *      所以「发出去之后到回答回来」之间必须一直有可见的进行态，
- *      否则用户会以为卡死，然后**再点一次** —— 而助手是会建工单的，
- *      重复提问会建出重复工单。这里的防重发闸门是硬性的，不是体验优化。
+ *      发送期间锁定输入，避免同一问题重复消耗模型调用。
  *
  *   2. **会话上下文存在服务端内存里**
  *      前端只负责把上一轮返回的 `sessionId` 带回去。它重启即失效，
@@ -21,11 +20,12 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chat, reloadKnowledge, searchKnowledge } from '@/api/aiOps'
-import type { KnowledgeChunkVO } from '@chargeops/shared'
+import type { AiTicketDraftVO, KnowledgeChunkVO } from '@chargeops/shared'
 import { parseAnswer } from '@/utils/chatText'
 import PagePanel from '@/components/PagePanel.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import CoIcon from '@/components/CoIcon.vue'
+import TicketDraftCard from './TicketDraftCard.vue'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -37,6 +37,7 @@ interface ChatMessage {
    * 和用户提问一样时不存：那一行显示出来只是噪音。
    */
   retrievalQuery?: string | null
+  ticketDraft?: AiTicketDraftVO | null
   /** 这一轮失败了（超时/网络/后端报错）。用来在时间线上留痕，而不是只弹一个会消失的 toast。 */
   failed?: boolean
 }
@@ -47,8 +48,7 @@ const draft = ref('')
 /**
  * 服务端会话 id。第一轮不传，由后端生成后回传。
  *
- * ★ 请求失败时**不推进**它：那次提问没有在服务端留下任何东西，
- *   把失败响应当成会话起点会让下一轮的上下文指向一个空会话。
+ * 请求失败时保留当前会话 id，下一轮继续使用最后一次成功收到的 id。
  */
 const sessionId = ref<string | null>(null)
 
@@ -100,6 +100,7 @@ async function send(preset?: string): Promise<void> {
       role: 'assistant',
       text: vo.answer,
       references: vo.references,
+      ticketDraft: vo.ticketDraft,
       // 改写没发生（retrievalQuery 就是原问题）时不带这一条，界面上不多一行字
       retrievalQuery: vo.retrievalQuery === question ? null : vo.retrievalQuery,
     })
@@ -108,9 +109,7 @@ async function send(preset?: string): Promise<void> {
     messages.value.push({
       role: 'assistant',
       failed: true,
-      text:
-        '这一轮没有拿到回答。如果刚才等的是超时，服务端可能仍在处理并且**已经建了工单** —— ' +
-        '先去「运维工单」看一眼再决定要不要重问，直接重问有可能建出两张。',
+      text: '这一轮没有拿到回答，可以稍后重试。',
     })
   } finally {
     sending.value = false
@@ -127,10 +126,10 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 async function newSession(): Promise<void> {
-  if (messages.value.length === 0) return
+  if (messages.value.length === 0 || sending.value) return
   try {
     await ElMessageBox.confirm(
-      '助手会忘掉之前聊过的内容。已经建出来的工单不受影响。',
+      '开始新会话将清空当前聊天和这里展示的草稿。',
       '开始新会话',
       { confirmButtonText: '开新会话', cancelButtonText: '取消' },
     )
@@ -219,6 +218,7 @@ const EXAMPLES = [
   '1 号桩通信中断告警怎么处理？',
   'E-021 这个故障码是什么意思？',
   '最近这台桩报过哪些警，有类似的工单吗？',
+  '帮我为 1 号桩拟一份通信中断工单',
 ] as const
 
 /** 助手回答没有 markdown 渲染，这里把模型可能输出的格式折成结构化块。 */
@@ -239,7 +239,7 @@ watch(() => messages.value.length, () => void scrollToBottom())
       flush
     >
       <template #actions>
-        <el-button size="small" :disabled="messages.length === 0" @click="newSession">
+        <el-button size="small" :disabled="messages.length === 0 || sending" @click="newSession">
           <CoIcon name="plus" :size="13" />
           新会话
         </el-button>
@@ -267,7 +267,7 @@ watch(() => messages.value.length, () => void scrollToBottom())
             <h3>问点什么</h3>
             <p>
               助手看得见实时数据，所以问题里带上<b>桩编号或故障码</b>才会有具体答案。
-              问完之后如果它认为要跟进，会直接建一张工单。
+              需要跟进时，可以请助手拟一份工单草稿，核对后点击确认建单。
             </p>
             <div class="examples">
               <button
@@ -318,6 +318,8 @@ watch(() => messages.value.length, () => void scrollToBottom())
                   </p>
                 </template>
 
+                <TicketDraftCard v-if="m.ticketDraft" :draft="m.ticketDraft" />
+
                 <!-- ★ 依据必须可展开。没有这一块，助手说的每句话都无法核对，
                      而运维照着一条编出来的建议去断电，代价是实打实的。 -->
                 <details v-if="!m.failed" class="refs">
@@ -363,7 +365,7 @@ watch(() => messages.value.length, () => void scrollToBottom())
               <span class="dots"><i /><i /><i /></span>
               <span class="thinking-text">
                 正在处理。本地模型加上工具调用，通常要 10~60 秒 ——
-                <b>这期间请不要重复提问</b>，助手可能会建工单。
+                <b>请稍等</b>，助手正在处理本轮问题。
               </span>
             </div>
           </div>

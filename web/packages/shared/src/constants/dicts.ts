@@ -271,7 +271,7 @@ export function isBalanceAffecting(type: number | null | undefined): boolean {
 
 /** 工单状态。`TicketStatus`。 */
 export const TICKET_STATUS = createDict([
-  { code: 0, label: '待处理', tone: 'warning', hint: '刚创建，包括 AI 助手自动建的' },
+  { code: 0, label: '待处理', tone: 'warning', hint: '工单刚创建，等待运维处理' },
   {
     code: 1,
     label: '处理中',
@@ -294,5 +294,5 @@ export const TICKET_STATUS = createDict([
  */
 export const TICKET_SOURCE = createDict([
   { code: 1, label: '人工', tone: 'info', hint: '运维手动建的工单' },
-  { code: 2, label: 'AI助手', tone: 'accent', hint: 'AI 助手在对话中建的，正文是它给出的处理建议' },
+  { code: 2, label: 'AI助手', tone: 'accent', hint: 'AI 助手生成草稿，员工确认后建单' },
 ])

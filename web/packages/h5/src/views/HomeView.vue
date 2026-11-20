@@ -133,16 +133,16 @@ onUnmounted(() => {
 /**
  * 待支付剩余时间文案。
  *
- * ★ 后端**没有**返回过期时间：它的超时是定时任务按 `create_time < now - 15min`
- *   扫出来的（5 分钟一轮），所以「过期时刻」只能由创建时间推算。
- *   → 文案必须是「预计关闭」而不是「已超时」：本地到点**不等于**状态已变，
+ * ★ 后端**没有**返回过期时间：它的超时是定时任务按 `settle_time < now - 15min`
+ *   扫出来的（5 分钟一轮），所以「过期时刻」只能由结算时间推算。
+ *   → 文案必须是「预计支付窗口结束」而不是「已超时」：本地到点**不等于**状态已变，
  *     最长可能晚 5 分钟才被扫到。说「已超时」会让人以为系统坏了。
  */
 function countdownText(order: ChargingOrderVO): string {
-  const ms = pendingPayRemainMs(order.createTime, nowMs.value)
+  const ms = pendingPayRemainMs(order.settleTime, nowMs.value)
   if (ms === null) return ''
   if (ms <= 0) return '预计已过支付窗口，请尽快支付'
-  return `剩余 ${formatCountdown(ms)} 预计关闭`
+  return `剩余 ${formatCountdown(ms)} 预计支付窗口结束`
 }
 
 /**
@@ -156,7 +156,7 @@ function countdownText(order: ChargingOrderVO): string {
 const reloadedFor = new Set<number>()
 watch(nowMs, () => {
   for (const order of pendingQuery.data.value?.records ?? []) {
-    const ms = pendingPayRemainMs(order.createTime, nowMs.value)
+    const ms = pendingPayRemainMs(order.settleTime, nowMs.value)
     if (ms !== null && ms <= 0 && !reloadedFor.has(order.id)) {
       reloadedFor.add(order.id)
       void pendingQuery.reload()

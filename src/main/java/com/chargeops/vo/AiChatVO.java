@@ -35,4 +35,7 @@ public class AiChatVO implements Serializable {
 
     /** 这次回答用到的知识片段，按相似度从高到低 */
     private List<KnowledgeChunkVO> references;
+
+    /** 本轮回答生成的草稿，供员工核对和确认 */
+    private AiTicketDraftVO ticketDraft;
 }

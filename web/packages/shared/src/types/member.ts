@@ -280,6 +280,7 @@ export interface AvailablePackageVO {
 
 /** 车主端订单列表行。 */
 export interface ChargingOrderVO {
+  settleTime: ServerTime | null
   id: number
   orderNo: string
   status: number

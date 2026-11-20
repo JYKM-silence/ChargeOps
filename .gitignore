@@ -65,6 +65,9 @@ build_resume.py
 .build_resume_docx.py
 # 做大规模重排前留的时间戳备份，和原文件同性质
 .backup-interview/
+/career/
+/output/
+/outputs/
 # 代码评审里含「简历怎么改」「面试怎么讲」这类只给自己看的内容，
 # 不作为公开项目文档。想公开的话先删掉简历/面试相关段落再取消忽略。
 docs/代码评审-*.md

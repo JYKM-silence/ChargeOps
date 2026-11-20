@@ -4,23 +4,33 @@ import com.chargeops.context.BaseContext;
 import com.chargeops.entity.Charger;
 import com.chargeops.entity.MaintenanceTicket;
 import com.chargeops.entity.Station;
+import com.chargeops.exception.NotFoundException;
 import com.chargeops.mapper.ChargerMapper;
 import com.chargeops.mapper.MaintenanceTicketMapper;
 import com.chargeops.mapper.StationMapper;
+import com.chargeops.service.AiTicketDraftService;
+import com.chargeops.vo.AiTicketDraftVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.List;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * {@code OpsTools} 的集成测试。
@@ -44,7 +54,7 @@ class OpsToolsTest {
     private static final String STATION_CODE_PREFIX = "ST-AI-";
     private static final String DEVICE_NO_PREFIX = "DEV-AI-";
 
-    /** 只给夹具造的工单用。{@code OpsTools} 建的单认不出前缀，见 {@link #OWN_TICKETS} */
+    /** 只给夹具造的工单用。员工确认产生的工单见 {@link #OWN_TICKETS} */
     private static final String TICKET_NO_PREFIX = "MT-AI-";
 
     /** 告警码前缀。不用 V5 种子里的 E-021 那些：本类要断言「只召回同码工单」，混进种子行会让断言失去意义 */
@@ -53,7 +63,7 @@ class OpsToolsTest {
     /**
      * 本类造出来的工单，供清理和计数用。
      *
-     * <p> 不能用工单号前缀认领：{@code OpsTools} 建的单走 {@code BizNoGenerator}，
+     * <p> 员工确认草稿生成的工单走 {@code BizNoGenerator}，
      * 号是 MT+日期+4 位序号，没有测试前缀。只能顺着 charger → station 找回自己那几行。
      * 靠前缀的话，恰恰是「AI 建的单」这一组断言会数到 0，而且清理不掉、一次次攒在开发库里。
      */
@@ -63,6 +73,9 @@ class OpsToolsTest {
 
     @Autowired
     private OpsTools opsTools;
+
+    @Autowired
+    private AiTicketDraftService ticketDraftService;
 
     @Autowired
     private ChargerMapper chargerMapper;
@@ -92,6 +105,7 @@ class OpsToolsTest {
         BaseContext.removeCurrentId();
 
         // 子 → 父。工单和告警都挂在桩上
+        jdbcTemplate.update("DELETE FROM ai_ticket_draft WHERE " + OWN_TICKETS);
         jdbcTemplate.update("DELETE FROM maintenance_ticket WHERE " + OWN_TICKETS);
         jdbcTemplate.update("DELETE FROM charger_alarm WHERE alarm_code LIKE ?",
                 ALARM_CODE_PREFIX + "%");
@@ -135,7 +149,9 @@ class OpsToolsTest {
                         + "(charger_id, alarm_code, alarm_level, content, status, alarm_time) "
                         + "VALUES (?, ?, 3, ?, ?, ?)",
                 chargerId, alarmCode, "测试用告警 " + alarmCode, status, alarmTime);
-        return jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM charger_alarm WHERE charger_id = ? AND alarm_code = ?",
+                Long.class, chargerId, alarmCode);
     }
 
     private void givenTicket(Long chargerId, Long stationId, Long alarmId, String title, int status) {
@@ -239,98 +255,168 @@ class OpsToolsTest {
         assertThat(answer).contains("没有").contains("历史处理记录");
     }
 
-    // ==================== createMaintenanceTicket ====================
+    // ==================== draftMaintenanceTicket ====================
 
     @Test
     @DisplayName("桩不存在时不建单，而且一行脏数据都不留")
-    void creatingTicketOnMissingChargerShouldWriteNothing() {
+    void draftingTicketOnMissingChargerShouldWriteNothing() {
         login();
         long before = ticketCount();
 
-        String answer = opsTools.createMaintenanceTicket(999_999_999L, "编出来的桩", "内容", null);
+        TicketDraftTool tool = opsTools.newTicketDraftTool();
+        String answer = tool.draftMaintenanceTicket(999_999_999L, "编出来的桩", "内容", null);
 
-        assertThat(answer).contains("未找到").contains("没有创建");
+        assertThat(answer).contains("未找到").contains("未生成");
+        assertThat(tool.proposal()).isNull();
         assertThat(ticketCount()).isEqualTo(before);
     }
 
     @Test
     @DisplayName("标题为空时不建单")
-    void creatingTicketWithoutTitleShouldWriteNothing() {
+    void draftingTicketWithoutTitleShouldWriteNothing() {
         login();
         Charger charger = givenCharger();
         long before = ticketCount();
 
-        String answer = opsTools.createMaintenanceTicket(charger.getId(), "   ", "内容", null);
+        TicketDraftTool tool = opsTools.newTicketDraftTool();
+        String answer = tool.draftMaintenanceTicket(charger.getId(), "   ", "内容", null);
 
         assertThat(answer).contains("不能为空");
+        assertThat(tool.proposal()).isNull();
         assertThat(ticketCount()).isEqualTo(before);
     }
 
     @Test
-    @DisplayName("建单成功：来源是 AI、状态是待处理、站点从桩上取")
-    void creatingTicketShouldFillSourceAndStation() {
+    @DisplayName("工具仅生成草稿，正式工单必须由员工确认")
+    void toolMustNotCreateOfficialTicket() {
         login();
         Charger charger = givenCharger();
         long alarmId = givenAlarm(charger.getId(), ALARM_CODE_PREFIX + "4", 0, LocalDateTime.now());
 
-        String answer = opsTools.createMaintenanceTicket(
-                charger.getId(), "通信中断，需要现场检查 SIM 卡", "建议：先远程复位，无效再赴现场", alarmId);
+        TicketDraftTool draftTool = opsTools.newTicketDraftTool();
+        ToolCallback[] callbacks = ToolCallbacks.from(opsTools, draftTool);
+        assertThat(callbacks).extracting(callback -> callback.getToolDefinition().name())
+                .containsExactlyInAnyOrder("getPileStatus", "getRecentAlarms",
+                        "findSimilarResolvedTickets", "draftMaintenanceTicket");
+        ToolCallback draftCallback = Arrays.stream(callbacks)
+                .filter(callback -> callback.getToolDefinition().name().equals("draftMaintenanceTicket"))
+                .findFirst().orElseThrow();
+        String answer = draftCallback.call("""
+                {"chargerId": %d, "title": "通信中断", "content": "检查网络连接", "alarmId": %d}
+                """.formatted(charger.getId(), alarmId));
 
-        assertThat(answer).contains("工单已创建");
-        assertThat(ticketCount()).isEqualTo(1);
-
-        Map<String, Object> row = jdbcTemplate.queryForMap(
-                "SELECT ticket_no, station_id, alarm_id, source, status FROM maintenance_ticket "
-                        + "WHERE " + OWN_TICKETS);
-
-        // 站点不从参数来，从桩上推：模型多填一个参数就多一个填错的机会
-        assertThat(row.get("station_id")).isEqualTo(charger.getStationId());
-        assertThat(row.get("alarm_id")).isEqualTo(alarmId);
-        assertThat(row.get("source")).isEqualTo(2);
-        assertThat(row.get("status")).isEqualTo(0);
-        assertThat((String) row.get("ticket_no")).startsWith("MT");
+        assertThat(ticketCount()).isZero();
+        assertThat(answer).contains("草稿");
+        AiTicketDraftVO saved = ticketDraftService.save(draftTool.proposal());
+        assertThat(saved.title()).isEqualTo("通信中断");
+        assertThat(saved.content()).isEqualTo("检查网络连接");
+        assertThat(saved.alarmId()).isEqualTo(alarmId);
+        assertThat(ticketCount()).isZero();
     }
 
     @Test
-    @DisplayName("告警 id 属于别的桩时丢掉这个关联，但工单照建")
-    void alarmFromAnotherChargerShouldBeDroppedButTicketStillCreated() {
+    @DisplayName("草稿丢弃其他充电桩的告警关联")
+    void alarmFromAnotherChargerShouldBeDroppedFromDraft() {
         login();
         Charger mine = givenCharger();
         Charger other = givenCharger();
         long foreignAlarmId = givenAlarm(other.getId(), ALARM_CODE_PREFIX + "5", 0, LocalDateTime.now());
 
-        String answer = opsTools.createMaintenanceTicket(
-                mine.getId(), "误挂了别人告警的工单", "内容", foreignAlarmId);
-
-        // 工单本身是该建的：alarm_id 只影响「同类故障历史」能不能召回，
-        // 为它拒绝建单等于让一次有用的诊断白做
-        assertThat(answer).contains("工单已创建");
-        assertThat(ticketCount()).isEqualTo(1);
-
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+        UUID draftId = saveDraft(mine, foreignAlarmId);
+        ticketDraftService.confirm(draftId);
+        Map<String, Object> row = jdbcTemplate.queryForMap(
                 "SELECT alarm_id, charger_id FROM maintenance_ticket WHERE " + OWN_TICKETS);
-
-        assertThat(rows).hasSize(1);
-        // 但不能留着这个关联：挂到别人桩的告警上会让历史记录张冠李戴，而且从数据上看不出来
-        assertThat(rows.get(0).get("alarm_id")).isNull();
-        assertThat(rows.get(0).get("charger_id")).isEqualTo(mine.getId());
+        assertThat(row.get("alarm_id")).isNull();
+        assertThat(row.get("charger_id")).isEqualTo(mine.getId());
     }
 
     @Test
-    @DisplayName("两次建单拿到两个不同的工单号")
-    void ticketNumbersShouldBeUnique() {
+    @DisplayName("只有草稿创建者可以确认，重复确认返回原工单号")
+    void onlyOwnerCanConfirmAndReplayDraft() {
         login();
+        Long owner = BaseContext.getCurrentId();
         Charger charger = givenCharger();
+        long alarmId = givenAlarm(charger.getId(), ALARM_CODE_PREFIX + "6", 0, LocalDateTime.now());
+        UUID draftId = saveDraft(charger, alarmId);
 
-        opsTools.createMaintenanceTicket(charger.getId(), "第一次", "内容", null);
-        opsTools.createMaintenanceTicket(charger.getId(), "第二次", "内容", null);
+        login();
+        assertThatThrownBy(() -> ticketDraftService.confirm(draftId)).isInstanceOf(NotFoundException.class);
+        assertThat(ticketCount()).isZero();
 
-        // uk_ticket_no 撞了会抛 DuplicateKeyException，而这条路径上抛异常
-        // 会变成「模型收到一段看不懂的错误」
-        Long distinct = jdbcTemplate.queryForObject(
-                "SELECT COUNT(DISTINCT ticket_no) FROM maintenance_ticket WHERE " + OWN_TICKETS,
-                Long.class);
+        BaseContext.setCurrentId(owner);
+        String ticketNo = ticketDraftService.confirm(draftId);
+        assertThat(ticketNo).startsWith("MT");
+        expireDraft(draftId);
+        assertThat(ticketDraftService.confirm(draftId)).isEqualTo(ticketNo);
 
-        assertThat(distinct).isEqualTo(2);
+        Map<String, Object> row = jdbcTemplate.queryForMap("""
+                SELECT ticket_no, station_id, alarm_id, title, content, source, status, create_user, update_user
+                FROM maintenance_ticket WHERE
+                """ + OWN_TICKETS);
+        assertThat(row).containsEntry("ticket_no", ticketNo)
+                .containsEntry("station_id", charger.getStationId())
+                .containsEntry("alarm_id", alarmId)
+                .containsEntry("title", "通信中断")
+                .containsEntry("content", "检查网络连接")
+                .containsEntry("source", 2)
+                .containsEntry("status", 0)
+                .containsEntry("create_user", owner)
+                .containsEntry("update_user", owner);
+
+        login();
+        assertThatThrownBy(() -> ticketDraftService.confirm(draftId)).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("过期草稿无法首次确认")
+    void expiredDraftCannotCreateTicket() {
+        login();
+        UUID draftId = saveDraft(givenCharger(), null);
+        expireDraft(draftId);
+
+        assertThatThrownBy(() -> ticketDraftService.confirm(draftId)).isInstanceOf(NotFoundException.class);
+        assertThat(ticketCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("并发确认同一草稿只写一张工单")
+    void concurrentConfirmationsCreateOneTicket() throws Exception {
+        login();
+        Long owner = BaseContext.getCurrentId();
+        UUID draftId = saveDraft(givenCharger(), null);
+        CountDownLatch ready = new CountDownLatch(2);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> confirmTogether(draftId, owner, ready));
+            var second = executor.submit(() -> confirmTogether(draftId, owner, ready));
+
+            String ticketNo = first.get(10, TimeUnit.SECONDS);
+            assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(ticketNo);
+        }
+        assertThat(ticketCount()).isEqualTo(1);
+    }
+
+    private UUID saveDraft(Charger charger, Long alarmId) {
+        TicketDraftTool tool = opsTools.newTicketDraftTool();
+        tool.draftMaintenanceTicket(charger.getId(), "通信中断", "检查网络连接", alarmId);
+        return UUID.fromString(ticketDraftService.save(tool.proposal()).draftId());
+    }
+
+    private void expireDraft(UUID draftId) {
+        jdbcTemplate.update("UPDATE ai_ticket_draft SET expires_at = ? WHERE id = ?",
+                LocalDateTime.now().minusMinutes(1), draftId.toString());
+    }
+
+    private String confirmTogether(UUID draftId, Long owner, CountDownLatch ready) throws InterruptedException {
+        BaseContext.setCurrentId(owner);
+        try {
+            ready.countDown();
+            if (!ready.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("并发确认没有同时就绪");
+            }
+            return ticketDraftService.confirm(draftId);
+        } finally {
+            BaseContext.removeCurrentId();
+        }
     }
 }

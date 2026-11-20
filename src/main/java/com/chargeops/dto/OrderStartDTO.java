@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 /**
  * 启动充电上报
@@ -38,6 +39,9 @@ public class OrderStartDTO implements Serializable {
      */
     @Schema(description = "起始电表读数（累计值），可空；缺数据结算会挂账而不是算错")
     private BigDecimal startMeterKwh;
+
+    @Schema(description = "设备上报的开始时刻，可空（缺省用服务端当前时间），与结束时刻使用同一时区")
+    private LocalDateTime startTime;
 
     @Schema(description = "起始电量百分比 0~100，可空")
     private Integer startSoc;

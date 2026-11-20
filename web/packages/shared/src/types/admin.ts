@@ -718,6 +718,7 @@ export interface AdminOrderPageQuery {
 }
 
 export interface OrderStartDTO {
+  startTime?: ServerTime | null
   /**
    * ★★ **可空**，且缺数据时**不要填 0** ★★
    *   已核实后端 `OrderStartDTO.startMeterKwh` **没有** `@NotNull`。
@@ -798,6 +799,18 @@ export interface AiChatVO {
    */
   retrievalQuery: string | null
   references: KnowledgeChunkVO[] | null
+  ticketDraft: AiTicketDraftVO | null
+}
+
+/** 助手生成的待确认工单草稿。 */
+export interface AiTicketDraftVO {
+  draftId: string
+  chargerId: number
+  chargerName: string
+  alarmId: number | null
+  title: string
+  content: string
+  expiresAt: ServerTime
 }
 
 /** 一条召回的知识片段。`score` 是余弦相似度，越大越相关。 */

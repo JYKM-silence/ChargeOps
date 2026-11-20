@@ -9,7 +9,7 @@
  *   1. **注入裸 token**（无 `Bearer ` 前缀）—— 见 session.ts
  *   2. **清洗 query**：丢掉 `undefined/null/''`
  *      → 后端的 `Integer` 字段绑定空串会落进 4xx 兜底分支，返回一句
- *        「未知错误」，而**参数名和文案都对不上**，是最难排查的一类；
+ *        「请求参数格式错误」，并保留参数名；
  *        另外订单列表不带时间范围时是全表 filesort，所以空值必须真的不发出去。
  *   3. **解信封**：`code===1` 直接把 `data` 交给调用方；`code===0` 抛 ApiError
  *      并**带着后端的中文 msg**。
@@ -250,6 +250,15 @@ export function createHttp(options: HttpClientOptions): HttpClient {
 
       // 有响应但状态码异常（且响应体不是信封 —— 否则会在上面那个分支处理掉）
       if (status !== undefined) {
+        // 4xx 输入错误由后端用统一 Result 信封返回；即使 HTTP 状态不是 2xx，
+        // 也保留服务端给用户的具体中文提示，而不是退化成「操作失败」。
+        const body = err.response?.data
+        if (isApiResult(body) && body.code === CODE_FAIL) {
+          return Promise.reject(new ApiError('biz', body.msg ?? FALLBACK_MESSAGE.unknown, {
+            code: body.code,
+            httpStatus: status,
+          }))
+        }
         const kind = kindOfHttpStatus(status)
         const msg = kind === 'server' ? FALLBACK_MESSAGE.server : FALLBACK_MESSAGE.unknown
         return Promise.reject(new ApiError(kind, msg, { httpStatus: status }))

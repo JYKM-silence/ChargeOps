@@ -446,7 +446,7 @@ export interface MockDb {
   /** ★ 影响 0 行是**正常**的（订单已不在 4），所以它不返回失败。 */
   markPayFailed(orderId: number, reason: string, at?: Date): void
   markRefunded(orderId: number, amount: Decimal, at?: Date): CasResult
-  markCancelled(orderId: number, at?: Date): CasResult
+  markCancelled(orderId: number, at?: Date, closeReason?: string, operatorId?: number): CasResult
   markAbnormal(orderId: number, reason: string, at?: Date): CasResult
   /** 取消 / 挂账时按 `currentOrderId` 放枪，**幂等**。 */
   releaseConnector(orderId: number, at: Date): void
@@ -795,7 +795,10 @@ export function createDb(): MockDb {
       if (!order) return { ok: false, msg: '订单不存在' }
       if (order.status !== 2) return { ok: false, msg: statusConflict(order, 2, 3) }
 
-      const endTime = input.endTime ?? at
+      let endTime = input.endTime ?? at
+      if (!input.endTime && order.startTime && Math.floor(endTime.getTime()/1000) <= Math.floor(order.startTime.getTime()/1000)) {
+        endTime = new Date(Math.floor(order.startTime.getTime()/1000)*1000 + 1000)
+      }
       // ★ 电量 = 电表差。电表是累计值，不会因为换了辆车就归零。
       const meterProblem =
         order.startMeterKwh === null
@@ -805,7 +808,7 @@ export function createDb(): MockDb {
             : null
 
       const durationSeconds = order.startTime
-        ? Math.round((endTime.getTime() - order.startTime.getTime()) / 1000)
+        ? Math.floor(endTime.getTime()/1000) - Math.floor(order.startTime.getTime()/1000)
         : null
 
       // ★ ① 先把「充电结束了」这个物理事实落库 —— 不可回滚的事实
@@ -1047,14 +1050,16 @@ export function createDb(): MockDb {
       return CAS_OK
     },
 
-    markCancelled(orderId, at = db.now()) {
+    markCancelled(orderId, at = db.now(), closeReason, operatorId) {
       const order = db.orderById(orderId)
       if (!order) return { ok: false, msg: '订单不存在' }
       // ★★ 只有 `1 待启动` 能取消 ★★
       //   让充电中也走这条路等于给了一条「充完电把订单作废」的路径 ——
       //   那不是取消，是偷电。
-      if (order.status !== 1) return { ok: false, msg: statusConflict(order, 1, 8) }
+      if (order.status !== (closeReason ? 9 : 1)) return { ok: false, msg: statusConflict(order, 1, 8) }
 
+      const walletBefore = db.walletOf(order.memberId)
+      if (walletBefore.frozenAmount < (order.frozenAmount ?? 0)) return { ok: false, msg: '钱包冻结额不足' }
       order.status = 8
       order.updateTime = at
 
@@ -1081,12 +1086,12 @@ export function createDb(): MockDb {
 
       recordEvent({
         orderId,
-        fromStatus: 1,
+        fromStatus: closeReason ? 9 : 1,
         toStatus: 8,
         eventType: 'cancel',
-        source: 1,
-        operatorId: order.memberId,
-        detail: null,
+        source: closeReason ? 4 : 1,
+        operatorId: operatorId ?? order.memberId,
+        detail: closeReason ? `人工核对后免收费用关单：${closeReason}` : null,
         at,
       })
       return CAS_OK

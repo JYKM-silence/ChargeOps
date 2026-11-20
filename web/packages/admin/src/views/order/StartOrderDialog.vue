@@ -28,6 +28,7 @@ const props = defineProps<{ order: AdminOrderVO }>()
 const emit = defineEmits<{ close: []; done: [message: string] }>()
 
 const form = reactive({
+  startTime: '',
   // ★ 空字符串表示"设备没上报"，提交时转成 undefined（不发这个字段）。
   //   注意不能转成 0 —— 见文件头。
   startMeterKwh: '' as string,
@@ -53,6 +54,7 @@ async function onSubmit(): Promise<void> {
   if (!canSubmit.value) return
 
   const payload: OrderStartDTO = {
+    startTime: form.startTime || undefined,
     // ★ 空字符串 → undefined → `cleanParams` 会把这个字段整个丢掉，
     //   后端拿到的是 null，走"缺数据"分支而不是拿到 0。
     startMeterKwh: form.startMeterKwh === '' ? undefined : form.startMeterKwh,
@@ -93,6 +95,12 @@ function onMeterInput(v: string): void {
     </p>
 
     <el-form label-position="top">
+      <el-form-item label="设备开始时间（可留空）">
+        <div class="field">
+          <el-date-picker v-model="form.startTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="留空使用服务器当前时间" style="width:100%" />
+          <p class="field-hint">与结束时间使用同一设备时钟和北京时间。</p>
+        </div>
+      </el-form-item>
       <el-form-item>
         <template #label>
           <span class="label-row">

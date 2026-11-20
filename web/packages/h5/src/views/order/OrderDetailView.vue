@@ -127,15 +127,15 @@ let autoReloaded = false
 const isPendingPay = computed(() => status.value === ORDER_STATUS.PENDING_PAY)
 
 /**
- * 剩余毫秒。★ 用 shared 的 `pendingPayRemainMs`（按 `createTime + 15 分钟` 反推）：
- *   后端**没有**返回过期时刻 —— 它的超时是定时任务按 `create_time < now() - 15min`
+ * 剩余毫秒。★ 用 shared 的 `pendingPayRemainMs`（按 `settleTime + 15 分钟` 反推）：
+ *   后端**没有**返回过期时刻 —— 它的超时是定时任务按 `settle_time < now() - 15min`
  *   扫出来的，所以「过期时刻」在前端只能这么算。
  *   传进去的 `now` 是响应式的，这是它成为 computed 而不是普通函数的原因。
  */
 const remainMs = computed(() => {
   const current = order.value
   if (!current || !isPendingPay.value) return null
-  return pendingPayRemainMs(current.createTime, nowMs.value)
+  return pendingPayRemainMs(current.settleTime, nowMs.value)
 })
 
 const countdownText = computed(() => formatCountdown(remainMs.value))

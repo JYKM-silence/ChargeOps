@@ -6,7 +6,7 @@
  * 1. **`chat` 是慢请求。** 后端是同步的，一次提问要等模型多轮往返（带工具调用时至少两轮），
  *    耗时按秒计，后端自己的读超时配的是 60 秒。而 http 客户端的默认超时是 20 秒 ——
  *    不覆盖的话前端会先超时，用户看到「请求超时」而服务端其实还在正常算，
- *    重试一次就变成两笔模型调用（更糟的是可能建出两张工单）。
+ *    重试一次就变成两笔模型调用。
  *    所以这里显式给一个比后端更长的超时。
  *
  * 2. **多轮会话靠 `sessionId` 回传。** 它存在后端内存里，重启即失效；
@@ -26,6 +26,11 @@ const CHAT_TIMEOUT_MS = 90_000
 
 export function chat(dto: AiChatDTO): Promise<AiChatVO | null> {
   return http.post<AiChatVO>(`${BASE}/chat`, dto, { timeout: CHAT_TIMEOUT_MS })
+}
+
+/** 确认已展示的草稿。重试同一草稿会返回同一个工单号。 */
+export function confirmTicketDraft(draftId: string): Promise<string | null> {
+  return http.post<string>(`${BASE}/ticket-drafts/${encodeURIComponent(draftId)}/confirm`)
 }
 
 /**

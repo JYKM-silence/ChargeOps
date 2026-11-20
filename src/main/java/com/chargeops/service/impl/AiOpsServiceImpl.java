@@ -2,14 +2,18 @@ package com.chargeops.service.impl;
 
 import com.chargeops.ai.OpsTools;
 import com.chargeops.ai.QueryRewriter;
+import com.chargeops.ai.TicketDraftTool;
 import com.chargeops.constant.MessageConstant;
+import com.chargeops.context.BaseContext;
 import com.chargeops.dto.AiChatDTO;
 import com.chargeops.exception.AiUnavailableException;
 import com.chargeops.exception.BaseException;
 import com.chargeops.properties.AiOpsProperties;
 import com.chargeops.service.AiOpsService;
+import com.chargeops.service.AiTicketDraftService;
 import com.chargeops.service.KnowledgeBaseService;
 import com.chargeops.vo.AiChatVO;
+import com.chargeops.vo.AiTicketDraftVO;
 import com.chargeops.vo.KnowledgeChunkVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +57,8 @@ public class AiOpsServiceImpl implements AiOpsService {
             3. 给结论的同时给依据。引用资料时说清来自哪份文档的哪一节。
             4. 处理步骤按先后顺序列出，能落地的操作（断电、复位、换件）排在前面。
             5. 用中文回答，简洁，不要复述用户的提问。
+            6. 用户明确希望拟工单时，用工具生成草稿，并提示员工在操作台核对后点击确认。
+               对话只能形成草稿，不应声称已经创建正式工单。
 
             知识库检索结果：
             %s
@@ -69,6 +75,7 @@ public class AiOpsServiceImpl implements AiOpsService {
     private final AiOpsProperties aiOpsProperties;
 
     private final OpsTools opsTools;
+    private final AiTicketDraftService ticketDraftService;
 
     @Override
     public AiChatVO chat(AiChatDTO dto) {
@@ -78,8 +85,10 @@ public class AiOpsServiceImpl implements AiOpsService {
                 ? dto.getSessionId()
                 : UUID.randomUUID().toString();
 
-        String retrievalQuery = queryRewriter.rewriteForRetrieval(sessionId, dto.getQuestion());
+        String conversationId = BaseContext.getCurrentId() + ":" + sessionId;
+        String retrievalQuery = queryRewriter.rewriteForRetrieval(conversationId, dto.getQuestion());
         List<Document> docs = knowledgeBaseService.search(retrievalQuery, aiOpsProperties.getTopK());
+        TicketDraftTool draftTool = opsTools.newTicketDraftTool();
 
         String answer;
         try {
@@ -90,8 +99,8 @@ public class AiOpsServiceImpl implements AiOpsService {
                     .user(dto.getQuestion())
                     // 会话 id 走 advisor 的参数，不拼进提示词：它是记忆的分片键，
                     // 拼进去模型会把它当内容，还多占 token
-                    .advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, sessionId))
-                    .tools(opsTools)
+                    .advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .tools(opsTools, draftTool)
                     .call()
                     .content();
         } catch (BaseException e) {
@@ -108,7 +117,12 @@ public class AiOpsServiceImpl implements AiOpsService {
         log.info("AI 问答完成：sessionId={}, 召回 {} 个片段, 回答 {} 字",
                 sessionId, docs.size(), answer == null ? 0 : answer.length());
 
-        return new AiChatVO(sessionId, answer, retrievalQuery, toChunks(docs));
+        TicketDraftTool.Proposal proposal = draftTool.proposal();
+        AiTicketDraftVO draft = proposal == null ? null : ticketDraftService.save(proposal);
+        if (!StringUtils.hasText(answer)) {
+            answer = draft == null ? "助手没有生成回复。" : "请核对并确认工单草稿。";
+        }
+        return new AiChatVO(sessionId, answer, retrievalQuery, toChunks(docs), draft);
     }
 
     @Override

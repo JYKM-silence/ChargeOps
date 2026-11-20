@@ -19,9 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 管理端 - 运维工单
  *
- * <p> 只有查列表和改状态两个接口，没有建单和改内容：建单的入口是 AI 助手对话
- * （{@code OpsTools.createMaintenanceTicket}）和后续要加的人工表单，
- * 而工单是「已经发生过的事」的记录，改内容等于篡改历史。
+ * <p> 这里提供查列表和改状态。员工核对 AI 草稿后通过
+ * {@link AiOpsController#confirmTicketDraft(java.util.UUID)} 创建正式工单。
  *
  * <p> 把状态推到 2 已完成是有下游意义的：只有已完成的工单会被
  * {@code MaintenanceTicketMapper.listResolvedByAlarmCode} 召回，当同类故障的历史案例。

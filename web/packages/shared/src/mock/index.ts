@@ -24,6 +24,7 @@ import { categoryHandlers, packageHandlers } from './handlers/admin-catalog'
 import { stationTariffHandlers, tariffTemplateHandlers } from './handlers/admin-tariff'
 import { adminMemberHandlers } from './handlers/admin-member'
 import { adminOrderHandlers } from './handlers/admin-order'
+import { adminAiHandlers } from './handlers/admin-ai'
 import { uploadHandlers } from './handlers/upload'
 import { memberAuthHandlers } from './handlers/member-auth'
 import { memberAssetHandlers } from './handlers/member-asset'
@@ -91,6 +92,7 @@ export function createHandlers(options: MockOptions = {}): RequestHandler[] {
 
     ...adminMemberHandlers(ctx),
     ...adminOrderHandlers(ctx),
+    ...adminAiHandlers(ctx),
     ...uploadHandlers(ctx),
 
     ...memberBrowseHandlers(ctx),
