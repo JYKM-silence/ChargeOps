@@ -34,7 +34,7 @@ final class AlipayWapGateway {
         this.sellerId = GatewayFields.text(settings.getSellerId());
         require(appId.matches("[0-9]{16}") && sellerId.matches("[0-9]{16}"));
         this.notifyUrl = GatewayFields.notifyUrl(settings.getNotifyUrl());
-        this.returnUrl = GatewayFields.returnUrl(returnUrl);
+        this.returnUrl = GatewayFields.httpsUrl(returnUrl);
         this.keys = GatewayFields.keys(settings);
     }
 
@@ -45,11 +45,9 @@ final class AlipayWapGateway {
         business.put("subject", GatewayFields.DESCRIPTION);
         business.put("seller_id", sellerId);
         business.put("product_code", "QUICK_WAP_WAY");
+        business.put("quit_url", returnUrl);
         var params = new TreeMap<String, String>();
-        if (returnUrl != null) {
-            business.put("quit_url", returnUrl);
-            params.put("return_url", returnUrl);
-        }
+        params.put("return_url", returnUrl);
         params.put("app_id", appId);
         params.put("method", "alipay.trade.wap.pay");
         params.put("format", "JSON");

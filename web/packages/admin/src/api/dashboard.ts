@@ -244,7 +244,7 @@ export interface OrderStatusCount {
 
 /** 由样本推算出来的那几个数字。 */
 export interface OrderStats {
-  /** 样本内「已支付」订单的实付金额合计。**字符串**（2 位小数），不是 number。 */
+  /** 样本内已支付的钱包和商户订单金额合计，保留 2 位小数。 */
   paidAmount: string
   /** 样本内的充电量合计（4 位小数，展示时再取 2 位）。 */
   energyKwh: string
@@ -268,7 +268,7 @@ const ENERGY_SCALE = 4
  *   前端浮点求和在分位上会出现偏差，于是「分段加起来 ≠ 总额」看起来像后端 bug，
  *   实际是前端算错 —— 排查方向会完全跑偏。所以一律走 `sumDecimal`（内部 BigInt）。
  *
- * ★ 营收口径只取 `5 已支付`，理由都在取舍上：
+ * ★ 已支付金额取 `5 已支付` 的钱包和商户订单。模拟支付没有实际扣款。
  *   · `4 待支付` / `6 支付失败` 的钱**还没收到**，算进去是虚增；
  *   · `7 已退款` 的钱已经回到车主余额，但**列表接口没有 `refundAmount`**
  *     （只有订单详情里才有），所以无法从列表里扣减，只能整单排除。
@@ -279,7 +279,7 @@ const ENERGY_SCALE = 4
  */
 export function aggregateSample(rows: readonly AdminOrderVO[]): OrderStats {
   const paidAmounts = rows
-    .filter((order) => order.status === ORDER_STATUS.PAID)
+    .filter((order) => order.status === ORDER_STATUS.PAID && order.paymentMode !== 'demo')
     .map((order) => order.payAmount)
 
   const counter = new Map<number, number>()

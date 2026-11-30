@@ -130,6 +130,15 @@ class MerchantGatewaysTest {
     }
 
     @Test
+    void alipayRequiresAHttpsReturnPageWhileWechatAllowsItToBeOmitted() {
+        settings.setReturnUrl(null);
+        var channels = new MerchantGateways(settings, client);
+
+        assertThat(channels.available(PayMethod.WECHAT)).isTrue();
+        assertThat(channels.available(PayMethod.ALIPAY)).isFalse();
+    }
+
+    @Test
     void wechatRetriesSignTheSameOrderNumberExactCentsAndPayerIp() throws Exception {
         String reply = JSON.writeValueAsString(Map.of("h5_url", WX_H5));
         var response = withSuccess(reply, MediaType.APPLICATION_JSON);

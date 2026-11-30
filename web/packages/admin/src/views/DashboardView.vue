@@ -128,7 +128,7 @@ function openOrder(row: AdminOrderVO): void {
           <button type="button" class="text-button" @click="sample.load">重试</button>
         </p>
         <p v-else class="scope">
-          {{ coverage || '正在统计订单…' }}<template v-if="coverage"> · 金额未扣减退款，仅供参考</template>
+          {{ coverage || '正在统计订单…' }}<template v-if="coverage"> · 金额仅含当前已支付的钱包和商户订单</template>
           <button v-if="sample.value?.failedPages" type="button" class="text-button" @click="sample.load">重新加载</button>
         </p>
       </div>

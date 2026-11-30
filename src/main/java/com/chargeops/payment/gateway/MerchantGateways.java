@@ -44,7 +44,7 @@ public class MerchantGateways {
         try {
             return factory.get();
         } catch (RuntimeException ex) {
-            log.warn("{}商户支付配置无效，请检查商户标识、密钥文件和回调地址", name);
+            log.warn("{}商户支付配置无效，请检查商户标识、密钥文件、通知地址和返回地址", name);
             return null;
         }
     }
