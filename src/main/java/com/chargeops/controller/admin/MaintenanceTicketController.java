@@ -16,15 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * 管理端 - 运维工单
- *
- * <p> 这里提供查列表和改状态。员工核对 AI 草稿后通过
- * {@link AiOpsController#confirmTicketDraft(java.util.UUID)} 创建正式工单。
- *
- * <p> 把状态推到 2 已完成是有下游意义的：只有已完成的工单会被
- * {@code MaintenanceTicketMapper.listResolvedByAlarmCode} 召回，当同类故障的历史案例。
- */
+/** 管理端的历史运维工单列表和状态更新。 */
 @RestController
 @RequestMapping("/api/admin/maintenance-ticket")
 @Tag(name = "管理端-运维工单")

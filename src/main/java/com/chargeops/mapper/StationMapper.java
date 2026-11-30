@@ -8,6 +8,7 @@ import com.chargeops.enumeration.OperationType;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
@@ -19,6 +20,23 @@ import java.util.List;
 public interface StationMapper {
 
     Station getById(@Param("id") Long id);
+
+    @Select("""
+            SELECT id FROM station
+            WHERE name = #{name} AND CAST(name AS BINARY) = CAST(#{name} AS BINARY)
+            ORDER BY id LIMIT 2
+            """)
+    List<Long> findIdsByExactName(@Param("name") String name);
+
+    @Select("""
+            SELECT EXISTS (
+                SELECT 1 FROM station
+                WHERE CHAR_LENGTH(name) > CHAR_LENGTH(#{name})
+                  AND LOCATE(CAST(#{name} AS BINARY), CAST(name AS BINARY)) > 0
+                  AND LOCATE(CAST(name AS BINARY), CAST(#{question} AS BINARY)) > 0
+            )
+            """)
+    boolean hasLongerNameInQuestion(@Param("name") String name, @Param("question") String question);
 
     /** 消除 N+1。{@code ids} 不能是空集合：{@code <foreach>} 展开成 {@code IN ()} 是语法错误，调用方必须先判空 */
     List<Station> listByIds(@Param("ids") List<Long> ids);

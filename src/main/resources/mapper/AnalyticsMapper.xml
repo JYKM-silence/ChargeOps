@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.chargeops.mapper.AnalyticsMapper">
+
+    <!-- Each metric uses its own event time. Details and aggregates share these predicates. -->
+    <sql id="businessTime">
+        <choose>
+            <when test="filter.metric.name() == 'ORDER_COUNT'">o.create_time</when>
+            <when test="filter.metric.name() == 'ENERGY_KWH'">o.end_time</when>
+            <when test="filter.metric.name() == 'RECEIVED'">o.pay_time</when>
+            <otherwise>o.refund_time</otherwise>
+        </choose>
+    </sql>
+
+    <sql id="metricAmount">
+        <choose>
+            <when test="filter.metric.name() == 'ORDER_COUNT'">1</when>
+            <when test="filter.metric.name() == 'ENERGY_KWH'">o.total_energy_kwh</when>
+            <when test="filter.metric.name() == 'RECEIVED'">COALESCE(o.pay_amount, o.total_amount)</when>
+            <otherwise>o.refund_amount</otherwise>
+        </choose>
+    </sql>
+
+    <sql id="matchingOrders">
+        WHERE <include refid="businessTime"/> &gt;= #{filter.start}
+          AND <include refid="businessTime"/> &lt; #{filter.endExclusive}
+          AND <include refid="metricAmount"/> IS NOT NULL
+        <if test="filter.stationId != null">
+          AND o.station_id = #{filter.stationId}
+        </if>
+        <if test="filter.payMethod != null">
+          AND (
+              o.pay_method = #{filter.payMethod}
+              <if test="filter.payMethod == 1">OR o.pay_method IS NULL</if>
+          )
+        </if>
+        <choose>
+            <when test="filter.paymentScope.name() == 'REAL'">AND o.payment_mode &lt;&gt; 'demo'</when>
+            <when test="filter.paymentScope.name() == 'DEMO'">AND o.payment_mode = 'demo'</when>
+        </choose>
+    </sql>
+
+    <select id="aggregate" resultType="com.chargeops.mapper.AnalyticsMapper$Bucket">
+        SELECT
+            <choose>
+                <when test="groupBy.name() == 'STATION'">o.station_id</when>
+                <otherwise>NULL</otherwise>
+            </choose> AS bucket_station,
+            <choose>
+                <when test="groupBy.name() == 'DAY'">DATE(<include refid="businessTime"/>)</when>
+                <otherwise>NULL</otherwise>
+            </choose> AS bucket_day,
+            SUM(<include refid="metricAmount"/>) AS amount
+        FROM charging_order o
+        <include refid="matchingOrders"/>
+        <choose>
+            <when test="groupBy.name() == 'STATION'">GROUP BY bucket_station</when>
+            <when test="groupBy.name() == 'DAY'">GROUP BY bucket_day</when>
+        </choose>
+        HAVING COUNT(*) &gt; 0
+    </select>
+
+    <select id="listOrders" resultType="com.chargeops.mapper.AnalyticsMapper$OrderValue">
+        SELECT o.id, o.order_no, COALESCE(s.name, CONCAT('站点 #', o.station_id)) AS station_name,
+            <include refid="businessTime"/> AS business_time,
+            <include refid="metricAmount"/> AS amount,
+            COALESCE(o.pay_method, 1) AS pay_method, o.payment_mode
+        FROM charging_order o
+        LEFT JOIN station s ON s.id = o.station_id
+        <include refid="matchingOrders"/>
+        ORDER BY business_time DESC, o.id DESC
+    </select>
+
+</mapper>

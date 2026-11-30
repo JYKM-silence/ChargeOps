@@ -4,15 +4,7 @@ import com.chargeops.dto.MaintenanceTicketPageQueryDTO;
 import com.chargeops.result.PageResult;
 import com.chargeops.vo.MaintenanceTicketVO;
 
-/**
- * 运维工单服务（管理端）
- *
- * <p> 工单有两个写入方：运维人员在这里手工建，和 AI 助手在对话里建（走 {@code OpsTools}）。
- * 两条路径共用 {@code MaintenanceTicketMapper.insert}，区别只在 {@code source} 字段。
- *
- * <p> 这里是「把工单推向完成」的唯一入口，而完成才有资格被当成历史案例召回 ——
- * 换句话说，这个接口不被人用，AI 下一轮遇到同类故障时就没有历史可参考。
- */
+/** 分页查看历史运维工单并修改状态。 */
 public interface MaintenanceTicketService {
 
     PageResult page(MaintenanceTicketPageQueryDTO query);

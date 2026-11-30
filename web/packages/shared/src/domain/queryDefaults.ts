@@ -60,20 +60,5 @@ export function canSearchByPhone(phone: string | null | undefined): boolean {
  */
 export const DEFAULT_PAGE_SIZE_UI = 10
 
-/**
- * 工作台客户端聚合的**上限**。
- *
- * ★★ 后端**没有任何统计接口** —— 营收、电量这些数字只能由前端
- *   把订单翻出来自己加。这里定的上限是「最多翻 5 页 × 100 条 = 500 单」。
- *
- *   为什么必须有上限：不加就是「有多少单拉多少单」，
- *   订单表一大，工作台就成了整个系统最慢的页面。
- *
- * ★ 因此工作台上的营收数字是**有偏样本**（近 7 天的前 500 单），
- *   UI 上必须常驻这个口径说明。**不要**把它做成看起来精确的假数字 ——
- *   那比不做更糟，因为它会被人当真去对账。
- */
-export const DASHBOARD_SAMPLE_LIMIT = 500
-
 /** 工作台并发请求上限。20 个请求全并发会让后端连接池瞬间打满。 */
 export const DASHBOARD_CONCURRENCY = 4
