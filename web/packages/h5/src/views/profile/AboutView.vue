@@ -29,7 +29,7 @@ const router = useRouter()
       <div class="logo" aria-hidden="true">⚡</div>
       <h1 class="name">ChargeOps</h1>
       <p class="ver co-num">车主端 v{{ APP_VERSION }}</p>
-      <p class="desc">找站、扫码充电、买套餐、查订单和余额。</p>
+      <p class="desc">找站选枪、充电、买套餐、查订单和余额。</p>
     </header>
 
     <van-cell-group inset class="group">
@@ -42,8 +42,8 @@ const router = useRouter()
       <h2 class="block-title">演示说明</h2>
       <p class="block-body notice">本应用为演示项目，充值不产生真实扣款。</p>
       <p class="block-body">
-        充电、套餐购买流程走的是同一套模拟实现，没有接入任何支付网关；
-        金额、订单与流水都由后端按真实规则计算并落库，可以放心操作。
+        标有「模拟设备」的充电由本地设备模拟器计量。「模拟支付」只记录演示结果。
+        若站点开放真实微信或支付宝渠道，付款将在官方收银台完成。
       </p>
     </section>
 

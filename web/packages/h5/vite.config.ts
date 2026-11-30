@@ -52,7 +52,9 @@ export default defineConfig(({ mode }) => {
 
     server: {
       // ★ 与 admin 错开端口：两端可以同时开着联调（H5 建单 → 管理端结算 → H5 支付）。
+      host: '127.0.0.1',
       port: 5174,
+      strictPort: true,
       fs: { allow: [searchForWorkspaceRoot(process.cwd())] },
       proxy: {
         '/api': { target: proxyTarget, changeOrigin: true },

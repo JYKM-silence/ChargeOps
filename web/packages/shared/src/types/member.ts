@@ -17,6 +17,7 @@ import type {
   ChargingOrderEventVO,
   ChargingSegmentVO,
   Decimal,
+  OrderChannelVO,
   ServerTime,
 } from './admin'
 
@@ -279,7 +280,7 @@ export interface AvailablePackageVO {
 // ══════════════════════════════════════════════════════════════════════════
 
 /** 车主端订单列表行。 */
-export interface ChargingOrderVO {
+export interface ChargingOrderVO extends OrderChannelVO {
   settleTime: ServerTime | null
   id: number
   orderNo: string
@@ -312,7 +313,6 @@ export interface ChargingOrderDetailVO extends ChargingOrderVO {
   energyFee: Decimal | null
   serviceFee: Decimal | null
   discountAmount: Decimal | null
-  payMethod: number | null
   payMethodLabel: string | null
   payTime: ServerTime | null
   refundTime: ServerTime | null
@@ -347,7 +347,7 @@ export interface OrderPageQuery {
  * ★ `vehicleId` 可空 —— 车主可以不下挂车辆直接充。
  * ★ `payMethod` 必填（1 余额 / 2 微信 / 3 支付宝），但注意
  *   **余额支付会在建单时校验余额并按预估价冻结**；
- *   微信/支付宝在当前实现里是模拟的，不会真的拉起支付。
+ *   微信和支付宝在结算后按建单时的渠道支付。
  */
 export interface OrderCreateDTO {
   stationId: number
@@ -355,4 +355,18 @@ export interface OrderCreateDTO {
   connectorId: number
   vehicleId?: number | null
   payMethod: number
+}
+
+export interface ChargingOptionsVO {
+  automaticCharging: boolean
+  paymentMode: 'demo' | 'live' | 'disabled'
+  wechat: boolean
+  alipay: boolean
+}
+
+export interface OrderCheckoutVO {
+  mode: 'demo' | 'live' | 'settled'
+  method: number
+  amount: Decimal
+  redirectUrl: string | null
 }

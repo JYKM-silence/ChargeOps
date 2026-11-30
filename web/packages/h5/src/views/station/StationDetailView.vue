@@ -1,24 +1,5 @@
 <script setup lang="ts">
-/**
- * 站点选枪页 —— 车主端**唯一**能发起充电的地方。
- *
- * ★★ 这一页要按顺序回答三个问题，顺序就是车主脑子里的顺序 ★★
- *   ① 这是哪个站？（顶部资料。★ 车主端**没有站点详情接口**，资料是列表页带过来的）
- *   ② 哪把枪能用？（可用优先 + **不可用的也全部列出来**）
- *   ③ 确认下单（选车、选支付方式、说清钱怎么动）
- *
- * ★★ 全页最核心的一条事实：`available` 是快照，不是预订 ★★
- *   后端 `MemberConnectorVO` 的类注释原话：「它不保证下单成功」。从看到
- *   `available=true` 到点「确认下单」之间隔着几秒，别人完全可能先占了。
- *   所以这里有一个**必须存在**的分支：建单失败（枪被占）→ 重拉枪列表 +
- *   明确告诉用户「换一把」。把它当异常弹个原始错误就完事，是这一页最容易犯的错。
- *
- * ★★ 第二条：建单成功 ≠ 开始充电 ★★
- *   后端 `create()` 建出来的订单是 **`1 待启动`**（`OrderStatus.CREATED`），
- *   而且 `start` 这个动作在规则表里 `ends: ['admin']` —— 车主端**没有**
- *   启动充电的接口。真正的 1 → 2 由设备上报/运维触发。
- *   所以成功文案只能是「等待站点启动」，说「正在充电」就是骗人。
- */
+/** 站点、可用枪、车辆与本次充电的支付方式。 */
 
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -27,11 +8,13 @@ import {
   ApiError,
   CONNECTOR_STATUS,
   MAX_PAGE_SIZE,
+  ORDER_STATUS,
   PAY_METHOD,
   formatKwh,
   isActionLocked,
   msgEquals,
   msgStartsWith,
+  orderPaymentLabel,
   payloadKey,
   withActionLock,
   type MemberConnectorVO,
@@ -46,7 +29,8 @@ import {
   pageStations,
   type ChargerGroup,
 } from '@/api/station'
-import { createOrder } from '@/api/order'
+import { createOrder, getChargingOptions, startCharging } from '@/api/order'
+import { newChargingIntent, persistChargingIntent, readChargingIntent, type ChargingIntent } from '@/api/chargingIntent'
 import { listVehicles } from '@/api/vehicle'
 import { getWallet } from '@/api/wallet'
 import { useAsyncData } from '@/composables/useAsyncData'
@@ -222,6 +206,10 @@ const OFF_REASON: Record<number, string> = {
  *   这就是「灰掉但仍然可点」与「直接 disabled」的区别：后者只会让人反复戳。
  */
 function onGunTap(connector: MemberConnectorVO): void {
+  if (pendingStart.value) {
+    showToast('请先确认上次启动请求的结果')
+    return
+  }
   if (!connector.available) {
     showToast(OFF_REASON[connector.status] ?? `这把枪现在不可用（${connector.statusLabel}）。`)
     return
@@ -283,7 +271,7 @@ function vehicleLabel(vehicle: VehicleVO): string {
   if (model) parts.push(model)
   parts.push(
     vehicle.batteryCapacityKwh === null || vehicle.batteryCapacityKwh === undefined
-      ? '未填电池容量，按下单方的 60 度估算'
+      ? '未填电池容量'
       : `电池 ${formatKwh(vehicle.batteryCapacityKwh)} 度`,
   )
   if (vehicle.isDefault === 1) parts.push('默认车')
@@ -292,36 +280,38 @@ function vehicleLabel(vehicle: VehicleVO): string {
 
 // ── 支付方式 ───────────────────────────────────────────────────────────────
 
-/**
- * 余额支付的码值。
- *
- * ★ `PAY_METHOD` 是 `createDict` 造的，**没有** `PAY_METHOD.BALANCE` 这种具名键 ——
- *   写成那样会静默拿到 `undefined`（和 `stores/session.ts` 里 `MEMBER_STATUS` 那个坑是同一个）。
- *   后端 `PayMethod.BALANCE` 就是 1，所以这里显式声明并让两处引用共用它。
- */
 const PAY_BALANCE = 1
-
-const payMethod = ref<number>(PAY_BALANCE)
-
-/**
- * 置灰的支付方式 = 字典里**除了余额**的其余项。
- *
- * ★ 只有余额能选：后端 `PayMethod.isSupported()` **只放行 BALANCE(1)**，
- *   选 2/3 会被 `ORDER_PAY_METHOD_UNSUPPORTED`（「该支付方式暂未支持」）拒绝。
- *   所以微信/支付宝在这里是**置灰 + 标注「未接入」**，而不是可选后再报错 ——
- *   让用户点一个必然失败的选项，比不让点更糟。
- * ★ 而且从字典过滤、不写死两行：将来后端真接入了微信，字典里加一条就会
- *   自动从这里消失；写死的两行会一直挂着说「未接入」，而没人会想起来改。
- */
-const unsupportedPayMethods = PAY_METHOD.list.filter((item) => item.code !== PAY_BALANCE)
+const payMethod = ref(PAY_BALANCE)
+const {
+  data: options,
+  loading: optionsLoading,
+  failed: optionsFailed,
+  reload: reloadOptions,
+} = useAsyncData(getChargingOptions)
 
 const walletQuery = useAsyncData(getWallet, { immediate: false })
 const balance = computed(() => walletQuery.data.value?.balance ?? null)
-
-const balanceLabel = computed(() => {
-  if (walletQuery.failed.value) return '余额没读到，可以到「我的钱包」里看'
-  return '从可用余额里先冻结、结算时按实际用量扣'
+const paymentChoices = computed(() => {
+  const config = options.value
+  return PAY_METHOD.list.map(({ code }) => {
+    const wallet = code === PAY_BALANCE
+    const enabled = wallet || !!(config && config.paymentMode !== 'disabled' &&
+      (code === 2 ? config.wechat : config.alipay))
+    const label = orderPaymentLabel(code, enabled ? config?.paymentMode ?? null : null)
+    let hint = '当前未开放'
+    if (wallet) hint = '预先冻结预计费用，支付时按账单扣款'
+    else if (enabled) hint = config?.paymentMode === 'demo'
+      ? '结算后在本页确认模拟付款，不产生真实扣款'
+      : '结算后前往官方收银台付款'
+    return { code, label, enabled, hint }
+  })
 })
+watch(paymentChoices, (choices) => {
+  if (!choices.some((choice) => choice.code === payMethod.value && choice.enabled)) payMethod.value = PAY_BALANCE
+})
+
+const pendingStart = ref<ChargingIntent | null>(null)
+watch(stationId, (id) => { pendingStart.value = readChargingIntent(id) }, { immediate: true })
 
 // ── 层内提示（失败后的「下一步」）─────────────────────────────────────────
 
@@ -337,13 +327,7 @@ interface SheetNotice {
 
 const notice = ref<SheetNotice | null>(null)
 
-/**
- * 结果未知（网络中断/超时/后端成功但没回数据）。
- *
- * ★ 后端**没有幂等键**，所以「请求超时」时**不能**说「没有下单成功」——
- *   那一秒服务端可能已经把单建好了。这时把提交按钮禁掉，
- *   只留「去看订单」这一条路，比让用户再点一次安全得多。
- */
+/** 传统建单没有幂等键，结果未知时先查看订单。同一自动启动意图可以安全重试。 */
 const outcomeUnknown = ref(false)
 
 function openSheet(connector: MemberConnectorVO): void {
@@ -419,11 +403,13 @@ function onFailed(error: unknown): void {
 
   // ② 不是业务失败（超时/断网/5xx）：**结果未知**，必须按未知处理 —— 见 `outcomeUnknown`
   if (!apiError || apiError.kind !== 'biz') {
-    outcomeUnknown.value = true
+    outcomeUnknown.value = !pendingStart.value
     notice.value = {
       tone: 'error',
-      title: '下单请求没有成功返回',
-      desc: '先到「我的订单」看一眼有没有这笔单子，再决定要不要重试 —— 网络中断时请求也可能已经到达服务端了。',
+      title: '尚未收到订单号',
+      desc: pendingStart.value
+        ? '可以使用原请求重试启动，或前往「我的订单」查看结果。'
+        : '请先到「我的订单」确认这笔订单是否已经创建。',
       action: 'orders',
     }
     return
@@ -449,27 +435,25 @@ function onFailed(error: unknown): void {
   }
 
   // ④ 余额不足 —— 建单时按预估金额冻结，这是最常见的失败
-  if (msgEquals(msg, MSG_BALANCE_NOT_ENOUGH)) {
+  if (msgStartsWith(msg, MSG_BALANCE_NOT_ENOUGH)) {
     notice.value = {
       tone: 'error',
       title: '余额不足，这笔预估金额没冻上',
-      desc: '下单要先冻结预估金额，余额不够就会被拒。这次没有冻成，枪和钱都没动 —— 充值之后可以直接重试这把枪。',
+      desc: '请先充值，或选择可用的微信、支付宝渠道后重新提交。',
       action: 'recharge',
     }
     // ★ 这里**不重拉枪列表**：失败和枪的状态无关，重拉只会让用户以为枪被换掉了
     return
   }
 
-  // ⑤ 支付方式不支持。★ 走 UI 到不了这里（微信/支付宝已经置灰），
-  //    但接口本身接受这个值 —— 留着这一条，是为了万一哪天真放进一个入口时，
-  //    用户看到的是一句「该选哪个」，而不是一句原始错误
-  if (msgEquals(msg, MSG_PAY_METHOD_UNSUPPORTED)) {
+  if (msgStartsWith(msg, MSG_PAY_METHOD_UNSUPPORTED) || msg === '微信支付尚未开通' || msg === '支付宝支付尚未开通') {
     notice.value = {
       tone: 'error',
-      title: '这个支付方式还没有接入',
-      desc: '现在只有余额支付能用，回到上面把「余额支付」选上再下单。',
+      title: '这个支付渠道暂不可用',
+      desc: '请重新选择可用的支付方式。',
       action: null,
     }
+    void reloadOptions()
     return
   }
 
@@ -542,55 +526,52 @@ function onFailed(error: unknown): void {
 // ── 提交 ───────────────────────────────────────────────────────────────────
 
 async function submit(): Promise<void> {
+  const retry = pendingStart.value
   const connector = picked.value
-  if (!connector || outcomeUnknown.value) return
-
-  const dto: OrderCreateDTO = {
+  if (!retry && (!connector || !options.value || optionsFailed.value || outcomeUnknown.value)) return
+  const dto: OrderCreateDTO = retry?.dto ?? {
     stationId: stationId.value,
-    chargerId: connector.chargerId,
-    connectorId: connector.id,
-    // ★ 不带车辆时**整个字段不传**，而不是传 0/-1：后端 `vehicleId` 是 Long，
-    //   传 0 会被当成「id=0 的车辆」→「车辆不存在」
+    chargerId: connector!.chargerId,
+    connectorId: connector!.id,
     vehicleId: vehicleId.value ?? undefined,
     payMethod: payMethod.value,
   }
-
+  const automatic = !!retry || options.value?.automaticCharging === true
   const outcome = await run(() =>
-    /**
-     * ★★ 两层防重，顺序不能反 ★★
-     *   外层 `useSubmitLock`（按钮级，H5 默认 300ms 节流）挡连点；
-     *   内层 `withActionLock` 按 **payload** 挡「关掉重开再点一次」——
-     *   同 payload 才互斥，换了枪/换了车就是合法的另一次下单。
-     *   `withActionLock` 是**抛异常**的，所以它必须在 `run()` 的**里面**：
-     *   放外面的话被锁会变成 unhandled rejection，按钮的 loading 也不会复位。
-     */
-    withActionLock(`create-order:${payloadKey(dto)}`, () => createOrder(dto), 5000),
+    withActionLock(`create-order:${payloadKey(dto)}`, async () => {
+      if (!automatic) return createOrder(dto)
+      const intent = retry ?? newChargingIntent(dto)
+      pendingStart.value = intent
+      persistChargingIntent(dto.stationId, intent)
+      return startCharging(intent.dto, intent.key)
+    }),
   )
 
-  if (outcome.status !== 'done') {
-    if (outcome.status === 'failed') onFailed(outcome.error)
+  if (outcome.status === 'skipped') return
+  if (outcome.status === 'failed') {
+    if (automatic && outcome.error instanceof ApiError && outcome.error.kind === 'biz') {
+      persistChargingIntent(dto.stationId, null)
+      pendingStart.value = null
+    }
+    onFailed(outcome.error)
     return
   }
 
   const created = outcome.value
   if (!created?.id) {
-    // code:1 但没给订单号 —— 契约变了。此刻**订单可能已经存在**，
-    // 所以按「结果未知」处理，不能提示「重试」。
-    outcomeUnknown.value = true
-    notice.value = {
-      tone: 'error',
-      title: '下单没有返回订单号',
-      desc: '订单可能已经创建了，请到「我的订单」确认，不要重复下单。',
-      action: 'orders',
-    }
+    onFailed(new Error('启动响应缺少订单号'))
     return
   }
-
-  // ★ 文案必须是「等启动」：后端建出来的订单是 `1 待启动`，而车主端没有启动充电的接口
-  //   （`orderRules` 里 `start` 的 `ends` 只有 admin），真正的 1 → 2 由设备/运维触发。
-  showSuccessToast('下单成功，等站点启动充电')
-  // ★ `replace` 而不是 `push`：下单后按返回键不该回到这个确认层 ——
-  //   枪已经被这单占住了，退回去再点一次「确认下单」必然失败（或更糟）
+  if (automatic) {
+    persistChargingIntent(dto.stationId, null)
+    pendingStart.value = null
+  }
+  if (route.name !== 'station-detail' || stationId.value !== dto.stationId) return
+  if (automatic) {
+    showSuccessToast(created.status === ORDER_STATUS.CHARGING ? '模拟充电已开始' : '已找到本次启动的订单')
+  } else {
+    showSuccessToast('下单成功，等待站点启动')
+  }
   await router.replace({ name: 'order-detail', params: { id: created.id } })
 }
 
@@ -650,6 +631,12 @@ onMounted(() => {
 
       <!-- ② 枪列表 -------------------------------------------------- -->
       <section class="guns">
+        <div v-if="pendingStart && !sheetOpen" class="notice is-warn">
+          <p class="notice-title">上次模拟充电启动请求尚待确认</p>
+          <p class="notice-desc">重试会沿用原来的车辆、充电枪和支付方式。</p>
+          <button type="button" class="notice-action" :disabled="pending" @click="submit">重试启动</button>
+          <button type="button" class="notice-action" @click="router.push({ name: 'orders' })">查看我的订单</button>
+        </div>
         <div class="guns-head">
           <h2>选择充电枪</h2>
           <span v-if="gunTotal" class="guns-count co-num">
@@ -737,12 +724,13 @@ onMounted(() => {
       v-model:show="sheetOpen"
       position="bottom"
       round
+      :close-on-click-overlay="!pending"
       safe-area-inset-bottom
       @closed="onSheetClosed"
     >
       <div class="sheet">
         <header class="sheet-head">
-          <h3 class="sheet-title">确认下单</h3>
+          <h3 class="sheet-title">{{ options?.automaticCharging ? '模拟充电' : '确认下单' }}</h3>
           <p class="sheet-sub">{{ pickedLabel }}</p>
         </header>
 
@@ -762,7 +750,7 @@ onMounted(() => {
             </button>
           </div>
 
-          <!-- 车辆 -->
+          <div :inert="pending || !!pendingStart || outcomeUnknown">
           <h4 class="sheet-label">选择车辆 <span class="sheet-optional">（可以不选）</span></h4>
           <van-radio-group v-model="vehicleId">
             <van-cell-group inset>
@@ -780,7 +768,7 @@ onMounted(() => {
               </van-cell>
               <van-cell
                 title="不带车辆"
-                label="不选车辆也能下单，冻结额按 60 度估算"
+                label="本次订单不关联车牌"
                 clickable
                 @click="vehicleId = null"
               >
@@ -796,50 +784,39 @@ onMounted(() => {
             <button type="button" class="inline-link" @click="reloadVehicles">重新加载</button>。
           </p>
 
-          <!-- 支付方式 -->
           <h4 class="sheet-label">支付方式</h4>
-          <div class="balance-row">
-            <span>可用余额</span>
-            <MoneyText :value="balance" size="sm" strong />
-          </div>
-
-          <van-radio-group v-model="payMethod">
-            <van-cell-group inset>
-              <van-cell
-                title="余额支付"
-                :label="balanceLabel"
-                clickable
-                @click="payMethod = PAY_BALANCE"
-              >
-                <template #right-icon>
-                  <van-radio :name="PAY_BALANCE" />
-                </template>
-              </van-cell>
-            </van-cell-group>
-          </van-radio-group>
-
-          <!-- ★ 微信/支付宝：后端只有余额能过 `PayMethod.isSupported()`，
-               所以这里是**置灰的说明行**，不是可选项 —— 不给用户一个必然失败的选项 -->
-          <van-cell-group inset class="off-group">
-            <van-cell
-              v-for="item in unsupportedPayMethods"
-              :key="item.code"
-              :title="item.label"
-              label="当前版本没有接入，选了也只会失败"
-              class="is-off"
-            >
-              <template #right-icon><span class="off-tag">未接入</span></template>
-            </van-cell>
-          </van-cell-group>
-
-          <!-- 钱怎么动 -->
-          <div class="money-note">
-            <p>
-              下单会按<b>预估金额冻结</b>余额 = 本站最贵时段的（电费 + 服务费）× 车辆电池容量，
-              最高 ¥500；不带车辆时按 60 度估算。
-            </p>
-            <p>冻的是余额、不是扣款：结算时按实际用量扣，多冻的部分退回可用余额。</p>
-            <p>下单成功后订单是「<b>待启动</b>」，站点启动后才会真的开始充电。</p>
+          <p v-if="optionsLoading" class="sheet-warn">正在加载充电与支付选项…</p>
+          <p v-else-if="!options || optionsFailed" class="sheet-warn">
+            充电与支付选项暂时无法读取。
+            <button type="button" class="inline-link" @click="reloadOptions">重新加载</button>
+          </p>
+          <template v-else>
+            <div class="balance-row">
+              <span>钱包可用余额</span>
+              <MoneyText :value="balance" size="sm" strong />
+            </div>
+            <van-radio-group v-model="payMethod">
+              <van-cell-group inset>
+                <van-cell
+                  v-for="choice in paymentChoices"
+                  :key="choice.code"
+                  :title="choice.label"
+                  :label="choice.hint"
+                  :clickable="choice.enabled"
+                  @click="choice.enabled && (payMethod = choice.code)"
+                >
+                  <template #right-icon>
+                    <van-radio :name="choice.code" :disabled="!choice.enabled" />
+                  </template>
+                </van-cell>
+              </van-cell-group>
+            </van-radio-group>
+            <div class="money-note">
+              <p v-if="payMethod === PAY_BALANCE">按最贵时段单价和电池容量预估冻结额，最高 ¥500，未填容量按 60 度估算。支付后释放冻结额，按账单实际扣款。</p>
+              <p v-else>本次充电不冻结钱包余额。{{ options.paymentMode === 'demo' ? '账单生成后确认模拟付款，全程不产生真实扣款。' : '账单生成后使用所选渠道支付。' }}</p>
+              <p>{{ options.automaticCharging ? '由本地模拟设备启动和计量，结束充电后即可查看账单。' : '订单创建后等待站点启动，启动前可取消。' }}</p>
+            </div>
+          </template>
           </div>
         </div>
 
@@ -849,15 +826,11 @@ onMounted(() => {
             round
             type="primary"
             :loading="pending"
-            :disabled="!picked || outcomeUnknown"
+            :disabled="!pendingStart && (!picked || !options || optionsFailed || optionsLoading || outcomeUnknown)"
             @click="submit"
           >
-            {{ outcomeUnknown ? '结果未知，请先查看订单' : '确认下单' }}
+            {{ pendingStart ? '重试启动' : outcomeUnknown ? '请先查看订单' : options?.automaticCharging ? '开始充电' : '确认下单' }}
           </van-button>
-          <p class="sheet-foot-tip">
-            同一把枪同一时刻只能有一笔订单。下单会占用这把枪；不想充了请在订单详情里取消，
-            取消会释放冻结的金额。
-          </p>
         </footer>
       </div>
     </van-popup>
@@ -1253,22 +1226,6 @@ onMounted(() => {
   color: var(--co-text-3);
 }
 
-.off-group {
-  margin-top: 8px;
-}
-
-.off-group :deep(.is-off) {
-  opacity: 0.72;
-}
-
-.off-tag {
-  padding: 1px 6px;
-  border-radius: var(--co-radius-sm);
-  background: var(--co-bg-3);
-  color: var(--co-text-3);
-  font-size: 11px;
-}
-
 .money-note {
   margin-top: 14px;
   padding: 10px 12px;
@@ -1300,10 +1257,4 @@ onMounted(() => {
   background: var(--co-bg-card);
 }
 
-.sheet-foot-tip {
-  margin: 8px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--co-text-3);
-}
 </style>

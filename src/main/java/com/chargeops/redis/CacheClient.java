@@ -1,7 +1,9 @@
 package com.chargeops.redis;
 
 import com.chargeops.constant.RedisConstant;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -13,12 +15,18 @@ import tools.jackson.core.type.TypeReference;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * 缓存工具类
@@ -39,11 +47,17 @@ public class CacheClient {
     /** 互斥锁默认过期时间 10 秒。太短业务没跑完锁就没了，太长持锁进程崩了谁都进不来 */
     private static final long LOCK_TTL = 10L;
 
-    /**
-     * 缓存重建用的线程池。固定 10 个线程是有意的：它同时是个限流器 —— 大量 key 同时逻辑过期时，
-     * 不限量的线程会一起查库，恰好是这套方案要避免的。
-     */
-    private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
+    /** 重建队列满时仍可读取有效期内的旧快照，下一次访问再尝试重建。 */
+    private static final int REBUILD_THREADS = 10;
+    private static final int REBUILD_QUEUE_CAPACITY = 100;
+    private static final AtomicInteger REBUILD_THREAD_SEQUENCE = new AtomicInteger();
+
+    private final ExecutorService cacheRebuildExecutor = new ThreadPoolExecutor(
+            REBUILD_THREADS, REBUILD_THREADS, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(REBUILD_QUEUE_CAPACITY), daemonRebuildThreadFactory());
+
+    /** 逻辑过期后，旧快照最多保留 15 分钟。 */
+    private static final long STALE_GRACE_SECONDS = TimeUnit.MINUTES.toSeconds(15);
 
     /**
      * 释放锁的 Lua 脚本：比对值再删。两步必须原子（Redis 执行 Lua 期间不插入其它命令），
@@ -53,12 +67,33 @@ public class CacheClient {
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
             Long.class);
 
+    /** 提交后的失效会撤销重建锁；已过期或已撤销的持锁者不能回写。 */
+    private static final DefaultRedisScript<Long> PUBLISH_LOGICAL_CACHE = new DefaultRedisScript<>("""
+            if redis.call('get', KEYS[2]) ~= ARGV[1] then return 0 end
+            redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3])
+            return 1
+            """, Long.class);
+
     private final StringRedisTemplate stringRedisTemplate;
     private final RedisJsonUtil redisJsonUtil;
 
     public CacheClient(StringRedisTemplate stringRedisTemplate, RedisJsonUtil redisJsonUtil) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.redisJsonUtil = redisJsonUtil;
+    }
+
+    private static ThreadFactory daemonRebuildThreadFactory() {
+        return task -> {
+            Thread thread = new Thread(task,
+                    "cache-rebuild-" + REBUILD_THREAD_SEQUENCE.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        };
+    }
+
+    @PreDestroy
+    public void shutdownCacheRebuildExecutor() {
+        cacheRebuildExecutor.shutdown();
     }
 
     // ---------- 基础读写 ----------
@@ -84,6 +119,11 @@ public class CacheClient {
             return;
         }
         runAfterCommit(() -> stringRedisTemplate.delete(Arrays.asList(keys)));
+    }
+
+    /** 一条 Redis 命令同时清除快照和重建锁，拦住仍在查询旧行的线程。 */
+    public void invalidateLogicalAfterCommit(String key) {
+        runAfterCommit(() -> stringRedisTemplate.delete(List.of(key, RedisConstant.LOCK_KEY_PREFIX + key)));
     }
 
     /**
@@ -149,83 +189,138 @@ public class CacheClient {
         return r;
     }
 
-    /**
-     * 写入缓存（逻辑过期方式）：key 物理上不过期，过期时间记在 {@link RedisData} 里。
-     * TTL 加 0~30% 随机偏移：同一时刻写入、TTL 又相同的 key 会集体过期，
-     * 重建请求在同一瞬间涌向数据库（缓存雪崩）。
-     */
+    /** 预热逻辑过期缓存。物理 TTL 包含额外的旧值保留窗口。 */
     public void setWithLogicalExpire(String key, Object value, Long ttl, TimeUnit unit) {
-        RedisData redisData = new RedisData();
-        redisData.setData(value);
-
-        long seconds = unit.toSeconds(ttl)
-                + ThreadLocalRandom.current().nextInt((int) (unit.toSeconds(ttl) * 0.3) + 1);
-        redisData.setExpireTime(LocalDateTime.now().plusSeconds(seconds));
-
-        stringRedisTemplate.opsForValue().set(key, redisJsonUtil.toJson(redisData));
+        long freshSeconds = jitterSeconds(ttl, unit);
+        stringRedisTemplate.opsForValue().set(key, encodeLogicalValue(value, freshSeconds),
+                logicalTtlSeconds(value, freshSeconds), TimeUnit.SECONDS);
     }
 
     /**
      * 查询缓存，解决缓存击穿：热点 key 过期后由抢到锁的线程异步重建，其他线程直接返回旧数据兜底。
      *
-     * <p> 与 {@link #queryWithPassThrough} 的关键差别：这里不缓存空值，缓存里没有就返回 null，
-     * 因此依赖预热 —— key 从没被写入过的话，所有请求都拿到 null 且永远不会有线程去重建它。
+     * <p>冷缓存直接查库，查无记录时缓存空值。业务提交后失效或 Redis 淘汰都可走同一冷读路径。
+     * Redis 访问失败时，读请求优先使用已读到的快照，否则查数据库。
      */
     public <R> R queryWithLogicalExpire(String keyPrefix, Long id, TypeReference<R> type,
                                         Function<Long, R> dbFallback, Long ttl, TimeUnit unit) {
         String key = keyPrefix + id;
-        String json = stringRedisTemplate.opsForValue().get(key);
-
-        // 1. 缓存不存在：不做空值缓存，直接返回 null
+        String lockKey = RedisConstant.LOCK_KEY_PREFIX + key;
+        String json;
+        try {
+            json = stringRedisTemplate.opsForValue().get(key);
+        } catch (DataAccessException e) {
+            log.warn("读取逻辑缓存失败，回查数据库 key={}，原因：{}", key, e.getMessage());
+            return dbFallback.apply(id);
+        }
+        if (json == null) {
+            String token = tryLockForLogicalCache(lockKey);
+            if (token == null) {
+                // 冷读没有旧快照可返回。查库兜底，交由持锁者负责回填。
+                return dbFallback.apply(id);
+            }
+            try {
+                String latest;
+                try {
+                    latest = stringRedisTemplate.opsForValue().get(key);
+                } catch (DataAccessException e) {
+                    log.warn("二次读取逻辑缓存失败，回查数据库 key={}，原因：{}", key, e.getMessage());
+                    return dbFallback.apply(id);
+                }
+                if (latest != null) {
+                    return StringUtils.hasText(latest)
+                            ? decodeLogicalValue(redisJsonUtil.toBean(latest, RedisData.class), type) : null;
+                }
+                R loaded = dbFallback.apply(id);
+                publishLogicalValue(key, lockKey, token, loaded, ttl, unit);
+                return loaded;
+            } finally {
+                unlockForLogicalCache(lockKey, token);
+            }
+        }
         if (!StringUtils.hasText(json)) {
             return null;
         }
 
-        // 2. 反序列化 RedisData。data 声明的是 Object，实际类型是 LinkedHashMap，
-        //    不能直接强转，只能走「转回 JSON 字符串再转目标类型」两趟
         RedisData redisData = redisJsonUtil.toBean(json, RedisData.class);
-        R r = redisJsonUtil.toBean(redisJsonUtil.toJson(redisData.getData()), type);
-        LocalDateTime expireTime = redisData.getExpireTime();
-
-        // 3. 未过期：直接返回
-        if (expireTime.isAfter(LocalDateTime.now())) {
-            return r;
-        }
-
-        // 4. 已过期：尝试抢锁，只有拿到锁的线程负责重建
-        String lockKey = RedisConstant.LOCK_KEY_PREFIX + key;
-        String token = tryLock(lockKey);
-        if (token != null) {
-            try {
-                // 双重检查：从「发现过期」到「抢到锁」之间可能已经有别的线程重建完了
-                String json2 = stringRedisTemplate.opsForValue().get(key);
-                if (StringUtils.hasText(json2)) {
-                    RedisData redisData2 = redisJsonUtil.toBean(json2, RedisData.class);
-                    if (redisData2.getExpireTime().isAfter(LocalDateTime.now())) {
-                        unlock(lockKey, token);
-                        return redisJsonUtil.toBean(redisJsonUtil.toJson(redisData2.getData()), type);
-                    }
-                }
-
-                // 还是过期状态：自己负责重建。开新线程异步执行，当前请求先返回旧数据。
-                // token 必须当参数传进去：重建在下一个线程里跑，用不了 ThreadLocal。
-                CACHE_REBUILD_EXECUTOR.submit(() -> {
-                    try {
-                        R newR = dbFallback.apply(id);
-                        setWithLogicalExpire(key, newR, ttl, unit);
-                    } finally {
-                        unlock(lockKey, token);
-                    }
-                });
-            } catch (Exception e) {
-                // 异常也要解锁，否则要等 10 秒自动过期，这 10 秒内没人重建缓存
-                unlock(lockKey, token);
-                throw new RuntimeException("缓存重建失败", e);
+        if (!redisData.getExpireTime().isAfter(LocalDateTime.now())) {
+            String token = tryLockForLogicalCache(lockKey);
+            if (token != null) {
+                rebuildLogicalValue(key, lockKey, token, json, () -> dbFallback.apply(id), ttl, unit);
             }
         }
+        return decodeLogicalValue(redisData, type);
+    }
 
-        // 5. 没抢到锁（其他线程正在重建）：返回旧数据兜底
-        return r;
+    private void rebuildLogicalValue(String key, String lockKey, String token, String observed,
+                                     Supplier<?> loader, long ttl, TimeUnit unit) {
+        try {
+            cacheRebuildExecutor.execute(() -> {
+                try {
+                    List<String> entries = stringRedisTemplate.opsForValue().multiGet(List.of(key, lockKey));
+                    if (entries != null && observed.equals(entries.get(0)) && token.equals(entries.get(1))) {
+                        publishLogicalValue(key, lockKey, token, loader.get(), ttl, unit);
+                    }
+                } catch (Exception e) {
+                    log.error("异步缓存重建失败：key={}", key, e);
+                } finally {
+                    unlockForLogicalCache(lockKey, token);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            unlockForLogicalCache(lockKey, token);
+        }
+    }
+
+    private String tryLockForLogicalCache(String lockKey) {
+        try {
+            return tryLock(lockKey);
+        } catch (DataAccessException e) {
+            log.warn("获取逻辑缓存重建锁失败 key={}，原因：{}", lockKey, e.getMessage());
+            return null;
+        }
+    }
+
+    private void unlockForLogicalCache(String lockKey, String token) {
+        try {
+            unlock(lockKey, token);
+        } catch (DataAccessException e) {
+            log.warn("释放逻辑缓存重建锁失败，等待过期 key={}，原因：{}", lockKey, e.getMessage());
+        }
+    }
+
+    private void publishLogicalValue(String key, String lockKey, String token, Object value, long ttl, TimeUnit unit) {
+        long freshSeconds = jitterSeconds(ttl, unit);
+        String payload = encodeLogicalValue(value, freshSeconds);
+        try {
+            stringRedisTemplate.execute(PUBLISH_LOGICAL_CACHE, List.of(key, lockKey), token,
+                    payload, Long.toString(logicalTtlSeconds(value, freshSeconds)));
+        } catch (DataAccessException e) {
+            log.warn("写入逻辑缓存失败 key={}，原因：{}", key, e.getMessage());
+        }
+    }
+
+    private String encodeLogicalValue(Object value, long freshSeconds) {
+        if (value == null) {
+            return "";
+        }
+        RedisData snapshot = new RedisData();
+        snapshot.setData(value);
+        snapshot.setExpireTime(LocalDateTime.now().plusSeconds(freshSeconds));
+        return redisJsonUtil.toJson(snapshot);
+    }
+
+    private <R> R decodeLogicalValue(RedisData snapshot, TypeReference<R> type) {
+        return redisJsonUtil.toBean(redisJsonUtil.toJson(snapshot.getData()), type);
+    }
+
+    private static long jitterSeconds(long ttl, TimeUnit unit) {
+        long seconds = Math.max(1L, unit.toSeconds(ttl));
+        return seconds + ThreadLocalRandom.current().nextLong(seconds * 3 / 10 + 1);
+    }
+
+    private static long logicalTtlSeconds(Object value, long freshSeconds) {
+        return value == null ? TimeUnit.MINUTES.toSeconds(CACHE_NULL_TTL) : freshSeconds + STALE_GRACE_SECONDS;
     }
 
     // ---------- 分布式锁 ----------

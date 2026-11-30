@@ -23,6 +23,7 @@ const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 
+const demoPhone = __MOCK__ ? '13800138000' : '13900000001'
 const form = ref({ phone: '', password: '' })
 const { pending, run } = useSubmitLock()
 
@@ -55,7 +56,7 @@ async function onSubmit(): Promise<void> {
 }
 
 function useDemoAccount(): void {
-  form.value.phone = '13900000001'
+  form.value.phone = demoPhone
   form.value.password = '123456'
 }
 
@@ -116,12 +117,9 @@ function gotoRegister(): void {
     <div class="demo">
       <p class="demo-title">演示账号</p>
       <p class="demo-body">
-        手机号 <b>13900000001</b> · 密码 <b>123456</b>
+        手机号 <b>{{ demoPhone }}</b> · 密码 <b>123456</b>
         <button type="button" class="demo-fill" @click="useDemoAccount">填入</button>
       </p>
-      <!-- ★ 这条必须写出来：种子车主 13800000001 的 password 是 NULL，
-           拿它演示会看到「密码错误」而密码并没有错，排查方向完全被带偏。 -->
-      <p class="demo-warn">不要用 13800000001 —— 种子车主的密码是空的，无法用密码登录。</p>
     </div>
   </div>
 </template>
@@ -225,10 +223,4 @@ function gotoRegister(): void {
   cursor: pointer;
 }
 
-.demo-warn {
-  margin: 8px 0 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--co-warning-strong);
-}
 </style>

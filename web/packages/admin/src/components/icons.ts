@@ -11,6 +11,7 @@
  */
 
 export type IconName =
+  | 'menu'
   | 'dashboard'
   | 'station'
   | 'charger'
@@ -69,6 +70,7 @@ export const ICON_PATHS: Record<IconName, string> = {
   check: 'M4 12.5 9 17.5 20 6.5',
   close: 'M6 6l12 12M18 6 6 18',
   'chevron-left': 'M15 5 8 12l7 7',
+  menu: 'M4 6h16M4 12h16M4 18h16',
   'chevron-right': 'M9 5l7 7-7 7',
   'chevron-down': 'M5 9l7 7 7-7',
   empty: 'M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4M12 11v10',

@@ -31,6 +31,7 @@ import {
   canDo,
   formatKwhLabel,
   formatRelative,
+  orderPaymentLabel,
   type ChargingOrderVO,
   type Decimal,
 } from '@chargeops/shared'
@@ -106,12 +107,16 @@ interface CardAction {
   kind: 'primary' | 'danger' | 'link'
 }
 
-function cardAction(status: number): CardAction {
+function cardAction(row: ChargingOrderVO): CardAction {
+  const status = row.status
+  if (row.simulatedCharging && (status === ORDER_STATUS.CHARGING || status === ORDER_STATUS.SETTLING)) {
+    return { text: status === ORDER_STATUS.CHARGING ? '结束充电' : '重试结算', kind: 'primary' }
+  }
   if (canDo('pay', status, 'member')) {
     // 4 和 6 都能支付（后端 CAS 是 `status IN (4,6)`），但对用户是两件事：
     // 「去支付」是新账，「重新支付」是上次没扣成功 —— 文案不能混。
     return {
-      text: status === ORDER_STATUS.PAY_FAILED ? '重新支付' : '去支付',
+      text: row.paymentMode === 'demo' ? '去模拟支付' : status === ORDER_STATUS.PAY_FAILED ? '重新支付' : '去支付',
       kind: 'primary',
     }
   }
@@ -127,7 +132,7 @@ function cardAction(status: number): CardAction {
  * 列表行 + 该行的主行动。★ 只算一次 —— 在模板里反复调 `cardAction(row.status)`
  * 既慢（每行多次）又容易让各处的判断漂移。
  */
-const cards = computed(() => rows.value.map((row) => ({ row, action: cardAction(row.status) })))
+const cards = computed(() => rows.value.map((row) => ({ row, action: cardAction(row) })))
 
 /**
  * 点按钮 = 进详情页，**不在列表里直接发起资金动作**。
@@ -157,11 +162,12 @@ function isDeducted(status: number): boolean {
 
 /** 卡片金额：扣过款看实付，没扣看应付；未结算时两个都是 null（MoneyText 会显示 `--`）。 */
 function amountOf(row: ChargingOrderVO): Decimal {
-  return isDeducted(row.status) ? row.payAmount : row.totalAmount
+  return row.payAmount ?? row.totalAmount
 }
 
-function amountLabel(status: number): string {
-  if (isDeducted(status)) return '实付'
+function amountLabel(row: ChargingOrderVO): string {
+  const status = row.status
+  if (isDeducted(status)) return row.paymentMode === 'demo' ? '模拟实付' : '实付'
   return status === ORDER_STATUS.PENDING_PAY || status === ORDER_STATUS.PAY_FAILED ? '应付' : '金额'
 }
 
@@ -210,6 +216,7 @@ const isFiltered = computed(() => typeof activeTab.value === 'number')
           role="button"
           tabindex="0"
           @click="openOrder(card.row.id)"
+          @keydown.enter.self="openOrder(card.row.id)"
         >
           <header class="card-head">
             <!-- ★ 列表里永远不换行：订单号很长，截断 + 省略号比撑破卡片好 -->
@@ -221,6 +228,8 @@ const isFiltered = computed(() => typeof activeTab.value === 'number')
                这里只显示拿得到的字段，不编一个「站点 12」以外的名字出来。 -->
           <p class="meta">
             <span>站点 #{{ card.row.stationId }}</span>
+            <span v-if="card.row.simulatedCharging">· 模拟设备</span>
+            <span>· {{ orderPaymentLabel(card.row.payMethod, card.row.paymentMode) }}</span>
             <template v-if="card.row.plateNo">
               <i class="sep">·</i>
               <span>{{ card.row.plateNo }}</span>
@@ -241,7 +250,7 @@ const isFiltered = computed(() => typeof activeTab.value === 'number')
                 <b class="v co-num">{{ energyText(card.row) }}</b>
               </span>
               <span class="figure">
-                <i class="k">{{ amountLabel(card.row.status) }}</i>
+                <i class="k">{{ amountLabel(card.row) }}</i>
                 <MoneyText :value="amountOf(card.row)" strong />
               </span>
             </div>
@@ -297,7 +306,7 @@ const isFiltered = computed(() => typeof activeTab.value === 'number')
         v-else
         kind="empty"
         title="还没有订单"
-        description="去首页挑一个充电站，扫码就能开始充电。"
+        description="从首页选择充电站和充电枪，即可下单。"
       >
         <van-button size="small" round type="primary" @click="gotoHome">去充电</van-button>
       </PageState>

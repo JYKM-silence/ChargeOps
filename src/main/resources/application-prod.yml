@@ -85,6 +85,10 @@ spring:
   # 设 CHARGE_OPS_OLLAMA_URL 指过去即可（见 application.yml）
 
 chargeops:
+  # 漏配会让后台任务静默停用，因此在生产环境显式开启。
+  scheduling:
+    enabled: true
+
   ai-ops:
     vector-store:
       # 三项都没有默认值，和上面的数据库、Redis 一样：生产的连接信息必须由部署环境提供
@@ -159,8 +163,3 @@ logging:
     # 默认格式没有线程名，而排查 ThreadLocal 串号必须能看到「同一个线程处理了两个请求」
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
     file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
-
-# 值必须显式为 true，理由见 application-dev.yml 里同一段：漏配不会报错，只会让后台任务静默地不跑
-chargeops:
-  scheduling:
-    enabled: true

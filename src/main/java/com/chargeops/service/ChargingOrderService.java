@@ -171,6 +171,9 @@ public interface ChargingOrderService {
      */
     void settle(Long orderId);
 
+    /** 本地模拟设备停止后，使用相同的计费规则自动结算。 */
+    void settleSimulated(Long orderId);
+
     /**
      * 退款：{@code 5 已支付 → 7 已退款}
      *

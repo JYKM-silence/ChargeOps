@@ -653,8 +653,15 @@ export interface ChargingOrderEventVO {
   createTime: ServerTime
 }
 
+/** 建单时记录的设备来源与支付渠道，两端的历史订单使用同一份快照。 */
+export interface OrderChannelVO {
+  simulatedCharging: boolean
+  payMethod: number | null
+  paymentMode: 'wallet' | 'demo' | 'live' | null
+}
+
 /** 管理端订单列表行。 */
-export interface AdminOrderVO {
+export interface AdminOrderVO extends OrderChannelVO {
   id: number
   orderNo: string
   status: number
@@ -689,7 +696,6 @@ export interface AdminOrderDetailVO extends AdminOrderVO {
   endSoc: number | null
   energyFee: Decimal | null
   serviceFee: Decimal | null
-  payMethod: number | null
   payMethodLabel: string | null
   payTime: ServerTime | null
   refundTime: ServerTime | null

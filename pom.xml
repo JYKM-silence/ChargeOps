@@ -37,6 +37,7 @@
         <jjwt.version>0.12.7</jjwt.version>
         <poi.version>5.5.1</poi.version>
         <spring-ai.version>2.0.1</spring-ai.version>
+        <wechatpay.version>0.2.17</wechatpay.version>
     </properties>
 
     <!--
@@ -190,6 +191,18 @@
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
+        </dependency>
+
+        <!-- 微信支付官方 API v3 签名、验签、AEAD 解密。网络传输复用 Spring RestClient。 -->
+        <dependency>
+            <groupId>com.github.wechatpay-apiv3</groupId>
+            <artifactId>wechatpay-java-core</artifactId>
+            <version>${wechatpay.version}</version>
+            <exclusions>
+                <exclusion><groupId>com.squareup.okhttp3</groupId><artifactId>okhttp</artifactId></exclusion>
+                <exclusion><groupId>org.apache.httpcomponents</groupId><artifactId>httpclient</artifactId></exclusion>
+                <exclusion><groupId>org.apache.httpcomponents</groupId><artifactId>httpmime</artifactId></exclusion>
+            </exclusions>
         </dependency>
 
         <!-- ==================== 接口文档 ==================== -->

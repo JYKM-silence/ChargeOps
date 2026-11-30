@@ -31,6 +31,10 @@ import {
   defaultOrderRange,
   formatRelative,
   formatServerTime,
+  holdsMoney,
+  isWalletPayment,
+  orderPaymentLabel,
+  ORDER_STATUS,
   whyNot,
   DEFAULT_PAGE_SIZE_UI,
 } from '@chargeops/shared'
@@ -135,6 +139,10 @@ const ADMIN_ACTIONS: readonly {
   { action: 'settle', label: '结算', open: (row) => void doSettle(row) },
   { action: 'refund', label: '退款', open: (row) => (refundTarget.value = row) },
 ]
+
+function actionsFor(row: AdminOrderVO) {
+  return ADMIN_ACTIONS.filter((item) => item.action !== 'refund' || isWalletPayment(row.payMethod))
+}
 
 /**
  * ★ `settle` 没有请求体，所以不需要弹窗 —— 但仍要二次确认，
@@ -269,6 +277,13 @@ const hasFilter = computed(
 
         <el-table-column prop="stationName" label="站点" min-width="130" show-overflow-tooltip />
 
+        <el-table-column label="支付渠道" min-width="150">
+          <template #default="{ row }">
+            <span>{{ orderPaymentLabel(row.payMethod, row.paymentMode) }}</span>
+            <span v-if="row.simulatedCharging" class="nick"> · 模拟设备</span>
+          </template>
+        </el-table-column>
+
         <el-table-column label="车牌" width="110">
           <template #default="{ row }">{{ row.plateNo || '-' }}</template>
         </el-table-column>
@@ -281,7 +296,7 @@ const hasFilter = computed(
 
         <el-table-column label="应付" width="110" align="right">
           <template #default="{ row }">
-            <MoneyText :value="row.payAmount" size="sm" />
+            <MoneyText :value="row.payAmount ?? row.totalAmount" size="sm" />
           </template>
         </el-table-column>
 
@@ -290,7 +305,7 @@ const hasFilter = computed(
              是客服最常被问的问题。列表上能看到就不用点进去。 -->
         <el-table-column label="冻结中" width="110" align="right">
           <template #default="{ row }">
-            <MoneyText v-if="row.frozenAmount && Number(row.frozenAmount) > 0" :value="row.frozenAmount" size="sm" />
+            <MoneyText v-if="isWalletPayment(row.payMethod) && (holdsMoney(row.status) || row.status === ORDER_STATUS.ABNORMAL) && Number(row.frozenAmount) > 0" :value="row.frozenAmount" size="sm" />
             <span v-else class="muted">--</span>
           </template>
         </el-table-column>
@@ -310,7 +325,7 @@ const hasFilter = computed(
                    `whyNot` 会把当前状态标签一起说出来（"当前状态「已支付」不能执行此操作"），
                    比一个灰掉的按钮有解释力得多。 -->
               <el-tooltip
-                v-for="act in ADMIN_ACTIONS"
+                v-for="act in actionsFor(row)"
                 :key="act.action"
                 :content="whyNot(act.action, row.status)"
                 :disabled="canDo(act.action, row.status, 'admin')"

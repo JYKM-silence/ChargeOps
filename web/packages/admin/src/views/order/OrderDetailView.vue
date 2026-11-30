@@ -38,7 +38,10 @@ import {
   formatRelative,
   formatServerTime,
   invalidateOptionsByTag,
+  holdsMoney,
   isNoopEvent,
+  isWalletPayment,
+  orderPaymentLabel,
   pendingPayRemainMs,
   periodColor,
   periodWeakColor,
@@ -143,18 +146,18 @@ async function doCloseAbnormal(): Promise<void> {
 
   try {
     const { value } = await ElMessageBox.prompt(
-      '确认免收订单 ' + selected.orderNo + ' 的费用并解冻资金。请填写核对依据和关单原因。',
+      `确认免收订单 ${selected.orderNo} 的费用。${isWalletPayment(selected.payMethod) ? '如有预冻结金额将一并释放。' : ''}请填写核对依据和关单原因。`,
       '异常订单免收费用关单',
       {
         inputValidator: (reason: string) =>
           (!!reason?.trim() && reason.trim().length <= 200) || '请填写1至200字原因',
-        confirmButtonText: '确认免收并解冻',
+        confirmButtonText: '确认免收并关单',
       },
     )
     if (selectedId !== orderId.value) return
     const outcome = await runClose(() => closeAbnormalOrder(selectedId, value.trim()))
     if (outcome.status === 'done') {
-      ElMessage.success('已关单并解冻资金，原因已记录')
+      ElMessage.success('订单已关闭，原因已记录')
       await load()
     }
   } catch (e) {
@@ -190,6 +193,9 @@ const ACTIONS: readonly { action: OrderAction; label: string; run: () => void }[
   { action: 'settle', label: '结算', run: () => void doSettle() },
   { action: 'refund', label: '退款', run: () => (refundOpen.value = true) },
 ]
+const visibleActions = computed(() => order.value
+  ? ACTIONS.filter((item) => item.action !== 'refund' || isWalletPayment(order.value?.payMethod))
+  : [])
 
 /* ── 展示派生 ─────────────────────────────────────────────────────────── */
 
@@ -255,8 +261,8 @@ const money = computed(() => {
   return {
     total: o?.totalAmount ?? null,
     discount: o?.discountAmount ?? null,
-    pay: o?.payAmount ?? null,
-    frozen: o?.frozenAmount ?? null,
+    pay: o?.payAmount ?? o?.totalAmount ?? null,
+    frozen: o && isWalletPayment(o.payMethod) && (holdsMoney(o.status) || o.status === ORDER_STATUS.ABNORMAL) ? o.frozenAmount : 0,
     refund: o?.refundAmount ?? null,
     energy: o?.energyFee ?? null,
     service: o?.serviceFee ?? null,
@@ -296,7 +302,7 @@ function copyOrderNo(): void {
           <!-- ★ 四个动作的可用性走 canDo / whyNot，不写 `status === N`。
                禁用时用 tooltip 说明原因，比一个灰掉的按钮有解释力。 -->
           <el-tooltip
-            v-for="act in ACTIONS"
+            v-for="act in visibleActions"
             :key="act.action"
             :content="whyNot(act.action, status)"
             :disabled="canDo(act.action, status, 'admin')"
@@ -323,6 +329,7 @@ function copyOrderNo(): void {
             {{ order.orderNo }}
           </button>
           <OrderStatusTag :status="order.status" />
+          <el-tag v-if="order.simulatedCharging" size="small" type="info">模拟设备</el-tag>
         </div>
         <div class="head-meta">
           <span>{{ order.stationName || '未知站点' }}</span>
@@ -376,7 +383,7 @@ function copyOrderNo(): void {
       </div>
 
       <!-- ── 交易概览 ───────────────────────────────────────────────── -->
-      <PagePanel title="交易概览" subtitle="金额分「冻结 / 已扣 / 已退」三个位置，不要混着看">
+      <PagePanel title="交易概览" :subtitle="orderPaymentLabel(order.payMethod, order.paymentMode)">
         <div class="kpis">
           <div class="kpi">
             <span class="kpi-label">总金额</span>
@@ -390,11 +397,11 @@ function copyOrderNo(): void {
           </div>
 
           <div class="kpi">
-            <span class="kpi-label">已扣款</span>
+            <span class="kpi-label">{{ order.payTime ? (order.paymentMode === 'demo' ? '模拟实付' : '实付金额') : '应付金额' }}</span>
             <MoneyText :value="money.pay" size="lg" strong />
             <span class="kpi-foot">
               {{ order.payTime ? formatServerTime(order.payTime) : '尚未支付' }}
-              <template v-if="order.payMethodLabel"> · {{ order.payMethodLabel }}</template>
+              · {{ orderPaymentLabel(order.payMethod, order.paymentMode) }}
             </span>
           </div>
 
@@ -404,7 +411,7 @@ function copyOrderNo(): void {
             <span class="kpi-foot">
               {{
                 Number(money.frozen ?? 0) > 0
-                  ? '订单终结前一直占着车主余额'
+                  ? '当前占用车主余额'
                   : '没有占用余额'
               }}
             </span>

@@ -18,21 +18,22 @@
         member_package_id, tariff_template_id, status, start_time, end_time, duration_seconds,
         start_meter_kwh, end_meter_kwh, total_energy_kwh, start_soc, end_soc,
         energy_fee, service_fee, total_amount, discount_amount, pay_amount,
-        frozen_amount, refund_amount, pay_method, pay_time, transaction_id, refund_time,
+        frozen_amount, refund_amount, pay_method, payment_mode, payment_reference, pay_time, transaction_id, refund_time,
         stop_reason, settle_time, remark, version, create_time, update_time,
-        create_user, update_user
+        create_user, update_user,
+        EXISTS (SELECT 1 FROM simulated_charging_session s WHERE s.order_id = charging_order.id) AS simulated_charging
     </sql>
 
     <!-- 建单。唯一标了 @AutoFill 的语句：订单一定是登录用户创建的 -->
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO charging_order (order_no, member_id, vehicle_id, plate_no, station_id,
                                     charger_id, connector_id, member_package_id, tariff_template_id,
-                                    status, frozen_amount, discount_amount, refund_amount, pay_method,
+                                    status, frozen_amount, discount_amount, refund_amount, pay_method, payment_mode, payment_reference,
                                     remark, version,
                                     create_time, update_time, create_user, update_user)
         VALUES (#{orderNo}, #{memberId}, #{vehicleId}, #{plateNo}, #{stationId},
                 #{chargerId}, #{connectorId}, #{memberPackageId}, #{tariffTemplateId},
-                #{status}, #{frozenAmount}, #{discountAmount}, #{refundAmount}, #{payMethod},
+                #{status}, #{frozenAmount}, #{discountAmount}, #{refundAmount}, #{payMethod}, COALESCE(#{paymentMode}, 'wallet'), #{paymentReference},
                 #{remark}, #{version},
                 #{createTime}, #{updateTime}, #{createUser}, #{updateUser})
     </insert>
