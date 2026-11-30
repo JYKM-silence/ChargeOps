@@ -22,15 +22,6 @@ public interface MaintenanceTicketMapper {
     @AutoFill(OperationType.INSERT)
     int insert(MaintenanceTicket ticket);
 
-    /**
-     * 查同类故障码的历史处理记录，用于「上次这种故障是怎么解决的」。
-     *
-     * <p> 只取已完成的（{@code status = 2}）：未完成的工单里 {@code content} 是待办描述，
-     * 不是结论，喂给模型会把「打算做什么」当成「做过什么」。
-     */
-    List<MaintenanceTicket> listResolvedByAlarmCode(@Param("alarmCode") String alarmCode,
-                                                    @Param("limit") int limit);
-
     /** 调用方必须紧挨着写 {@code PageHelper.startPage(...)}，见 {@link StationMapper#page} */
     List<MaintenanceTicket> page(MaintenanceTicketPageQueryDTO query);
 

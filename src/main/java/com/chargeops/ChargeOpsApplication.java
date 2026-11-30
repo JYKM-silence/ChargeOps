@@ -1,10 +1,13 @@
 package com.chargeops;
 
+import com.chargeops.constant.BusinessTime;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+
+import java.util.TimeZone;
 
 /**
  * ChargeOps 新能源充电桩运营平台 —— 启动类
@@ -42,6 +45,8 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 public class ChargeOpsApplication {
 
     public static void main(String[] args) {
+        // MySQL DATETIME stores wall-clock business time, including the values written by Java.
+        TimeZone.setDefault(TimeZone.getTimeZone(BusinessTime.ZONE));
         SpringApplication.run(ChargeOpsApplication.class, args);
         log.info("ChargeOps 启动完成");
     }

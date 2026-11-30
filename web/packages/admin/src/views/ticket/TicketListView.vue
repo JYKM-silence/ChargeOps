@@ -1,12 +1,5 @@
 <script setup lang="ts">
-/**
- * 运维工单（列表）。
- *
- * 工单是「已经发生过的事」的记录，所以这个页面只做两件事：筛出来、推进状态。
- * 员工确认 AI 助手的草稿时建单（`source = 2`），**改标题和正文的入口故意没有** ——
- * 正文会被当同类故障的历史案例召回（只召回 `status = 2` 的那些），
- * 能改就等于能篡改助手下一轮的依据。
- */
+/** 运维工单列表，支持筛选和修改状态。 */
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -25,7 +18,6 @@ import PagePanel from '@/components/PagePanel.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusTag from '@/components/StatusTag.vue'
-import CoIcon from '@/components/CoIcon.vue'
 
 const list = usePagedList<MaintenanceTicketVO, Record<string, unknown>>({
   fetch: (query) => pageTickets(query as never),
@@ -65,16 +57,10 @@ function canMoveTo(row: MaintenanceTicketVO, next: number): boolean {
 async function moveTo(row: MaintenanceTicketVO, next: number): Promise<void> {
   if (!canMoveTo(row, next)) return
 
-  /**
-   * 走到「已完成」要二次确认，不是因为它危险，而是因为它**有下游后果**：
-   * 只有 status = 2 的工单会被当历史案例喂给 AI。
-   * 一条没真正解决的工单被标成已完成，之后会被助手当成结论引用 ——
-   * 这个错误发生在前端，代价却出在下一次问答上，所以要在源头拦一下。
-   */
   if (next === 2) {
     try {
       await ElMessageBox.confirm(
-        '标记完成后，这条工单的正文会被 AI 助手当作同类故障的历史案例引用。请确认处理结论已经写清了。',
+        '确认将这条工单标记为已完成？',
         '标记完成',
         { confirmButtonText: '标记完成', cancelButtonText: '再看看', type: 'warning' },
       )
@@ -88,7 +74,7 @@ async function moveTo(row: MaintenanceTicketVO, next: number): Promise<void> {
     // ★ 重复提交同一个状态是安全的：后端比对后直接返回，不报「工单不存在」。
     //   失败提示由 http 层统一弹，这里不重复弹。
     await updateTicketStatus(row.id, { status: next })
-    ElMessage({ type: 'success', message: next === 2 ? '已标记完成，会成为助手的历史案例' : '状态已更新' })
+    ElMessage({ type: 'success', message: next === 2 ? '已标记完成' : '状态已更新' })
     await list.reload()
   } catch {
     // 已经弹过错误提示，列表保持原样即可
@@ -147,12 +133,6 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
           />
         </el-select>
       </FilterBar>
-
-      <p class="note">
-        <CoIcon name="ai" :size="13" />
-        来源为「AI助手」的工单由员工确认草稿后创建，正文记录了处理建议。标为
-        <b>已完成</b> 之后，这条正文才会被当成同类故障的历史案例召回。
-      </p>
 
       <el-table v-loading="list.loading.value" :data="list.rows.value" row-key="id" stripe>
         <!-- ★ 正文用展开行而不是弹窗：看工单时几乎总要先读正文再决定改什么状态，
@@ -252,7 +232,7 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
             :description="
               list.error.value || hasFilter
                 ? undefined
-                : '可以在「AI 运维助手」中查询故障并生成工单草稿，核对后确认创建。'
+                : '现有工单将在这里显示。'
             "
             @retry="list.error.value ? list.reload() : list.reset()"
           />
@@ -280,23 +260,6 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-
-.note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 9px 18px;
-  border-bottom: 1px solid var(--co-border-light);
-  background: var(--co-accent-weak);
-  color: var(--co-accent-strong);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.note b {
-  font-weight: 600;
 }
 
 .ticket-no {

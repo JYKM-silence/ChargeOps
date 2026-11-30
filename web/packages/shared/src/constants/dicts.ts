@@ -293,7 +293,7 @@ export const TICKET_STATUS = createDict([
     code: 2,
     label: '已完成',
     tone: 'success',
-    hint: '只有已完成工单的 content 会被当历史案例召回给 AI',
+    hint: '工单已处理完成',
   },
 ])
 
@@ -305,5 +305,5 @@ export const TICKET_STATUS = createDict([
  */
 export const TICKET_SOURCE = createDict([
   { code: 1, label: '人工', tone: 'info', hint: '运维手动建的工单' },
-  { code: 2, label: 'AI助手', tone: 'accent', hint: 'AI 助手生成草稿，员工确认后建单' },
+  { code: 2, label: 'AI助手', tone: 'accent', hint: '历史上由 AI 助手起草，经员工确认的工单' },
 ])

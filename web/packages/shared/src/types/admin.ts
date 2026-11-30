@@ -773,59 +773,7 @@ export interface OrderRefundDTO {
   amount: Decimal
 }
 
-// ── AI 运维助手 ────────────────────────────────────────────────────────────
-
-/**
- * 向 AI 运维助手提问。
- *
- * `sessionId` 为空时后端会新开一个会话，并把生成的 id 回传；**下一轮要把它带回来**，
- * 否则助手不记得上一句聊了什么。它存在内存里，重启即失效，所以不能当长期标识用。
- */
-export interface AiChatDTO {
-  /** 后端 `@Size(max = 500)`。 */
-  question: string
-  sessionId?: string | null
-}
-
-/**
- * 助手的一次回答。
- *
- * `references` 是这一轮**实际召回**的知识片段，用来回答「它为什么这么说」。
- * 它可能为空数组 —— 知识库里没有相关内容时助手应当直说，而不是编一个依据出来。
- */
-export interface AiChatVO {
-  sessionId: string
-  answer: string
-  /**
-   * 这一轮**实际拿去检索**的问题。
-   *
-   * 追问会被后端用会话历史改写后再检索（「那第二点具体怎么做」→ 一句能独立检索的
-   * 完整问题），这时它和用户问的那句不一样：召回结果取决于它，不显示的话
-   * 「问的是 A、召回的却是别的东西」看起来像检索坏了。
-   */
-  retrievalQuery: string | null
-  references: KnowledgeChunkVO[] | null
-  ticketDraft: AiTicketDraftVO | null
-}
-
-/** 助手生成的待确认工单草稿。 */
-export interface AiTicketDraftVO {
-  draftId: string
-  chargerId: number
-  chargerName: string
-  alarmId: number | null
-  title: string
-  content: string
-  expiresAt: ServerTime
-}
-
-/** 一条召回的知识片段。`score` 是余弦相似度，越大越相关。 */
-export interface KnowledgeChunkVO {
-  source: string
-  section: string
-  score: number | null
-  snippet: string
-}
+// ── 运维工单 ────────────────────────────────────────────────────────────
 
 /**
  * 运维工单。

@@ -113,12 +113,3 @@ chargeops:
     mode: ${CHARGE_OPS_PAYMENTS_MODE:demo}
   scheduling:
     enabled: true
-
-  ai-ops:
-    vector-store:
-      # 和 MySQL 的端口规则一样：15432 避开本机可能已有的 5432，见 docker-compose.yml
-      url: ${CHARGE_OPS_PG_URL:jdbc:postgresql://localhost:15432/chargeops_vector}
-      username: ${CHARGE_OPS_PG_USERNAME:postgres}
-      # 开发用默认值，和上面 MySQL、Redis 一样：本机容器里的密码就是它。
-      # 生产没有默认值，见 application-prod.yml
-      password: ${CHARGE_OPS_PG_PASSWORD:123456}

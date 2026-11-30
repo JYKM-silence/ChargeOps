@@ -24,24 +24,6 @@
     </insert>
 
     <!--
-       join charger_alarm 而不是在 maintenance_ticket 上冗余一个 alarm_code：
-       冗余列要靠写入方维护，而这个表有两类写入方（人工建单、AI 建单），
-       「两张表迟早不一致」说的就是这种情况。工单量是万级，join 一次不构成瓶颈。
-
-       t.status = 2 的过滤写在 SQL 里而不是让调用方筛：理由见接口注释。
-    -->
-    <select id="listResolvedByAlarmCode" resultType="com.chargeops.entity.MaintenanceTicket">
-        SELECT t.id, t.ticket_no, t.charger_id, t.station_id, t.alarm_id, t.title, t.content,
-               t.source, t.status, t.create_time, t.update_time, t.create_user, t.update_user
-        FROM maintenance_ticket t
-                 JOIN charger_alarm a ON a.id = t.alarm_id
-        WHERE a.alarm_code = #{alarmCode}
-          AND t.status = 2
-        ORDER BY t.update_time DESC, t.id DESC
-        LIMIT #{limit}
-    </select>
-
-    <!--
        四个条件都是可选的，走 idx_ticket_station_time / idx_ticket_charger_status。
        都不传时是全表扫 —— 可以接受，后台低 QPS 的管理操作，工单总数是万级。
     -->
@@ -74,8 +56,7 @@
     </select>
 
     <!--
-       只改 status。title / content / charger_id 都不在语句里：工单是「已经发生过的事」的
-       记录，改内容等于篡改历史，而 AI 建的那些单还要拿 content 当历史案例召回。
+       只更新状态和审计字段，保留工单原始内容。
 
        四个审计列里只推两列，靠 @AutoFill 的 UPDATE 分支填。
     -->

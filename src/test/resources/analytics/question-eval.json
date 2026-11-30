@@ -1,0 +1,211 @@
+{
+  "cases": [
+    {
+      "id": "default-orders",
+      "question": "充电订单有多少笔？",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "ORDER_COUNT"
+        ],
+        "from": "2026-11-24",
+        "to": "2026-11-30",
+        "groupBy": "TOTAL",
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "station-ranking",
+      "question": "近 7 天各站实收金额，从高到低",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "RECEIVED"
+        ],
+        "from": "2026-11-24",
+        "to": "2026-11-30",
+        "groupBy": "STATION",
+        "paymentScope": "REAL",
+        "sortBy": "RECEIVED",
+        "ascending": false
+      }
+    },
+    {
+      "id": "monthly-daily",
+      "question": "本月每天充电量和订单量",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "ENERGY_KWH",
+          "ORDER_COUNT"
+        ],
+        "from": "2026-11-01",
+        "to": "2026-11-30",
+        "groupBy": "DAY",
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "recent-refunds",
+      "question": "近 30 天退款金额",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "REFUNDED"
+        ],
+        "from": "2026-11-01",
+        "to": "2026-11-30",
+        "groupBy": "TOTAL",
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "exact-station",
+      "question": "科技园充电站的微信实收金额是多少？",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "RECEIVED"
+        ],
+        "from": "2026-11-24",
+        "to": "2026-11-30",
+        "groupBy": "TOTAL",
+        "stationId": 101,
+        "payMethod": 2,
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "station-id",
+      "question": "查站点 ID 102 昨天的充电量",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "ENERGY_KWH"
+        ],
+        "from": "2026-11-29",
+        "to": "2026-11-29",
+        "groupBy": "TOTAL",
+        "stationId": 102,
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "explicit-alipay",
+      "question": "昨天支付宝的订单量和退款金额",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "ORDER_COUNT",
+          "REFUNDED"
+        ],
+        "from": "2026-11-29",
+        "to": "2026-11-29",
+        "groupBy": "TOTAL",
+        "payMethod": 3,
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "explicit-all-scope",
+      "question": "近7天真实和模拟数据都算，实收金额多少？",
+      "paymentScope": "ALL",
+      "expected": {
+        "metrics": [
+          "RECEIVED"
+        ],
+        "from": "2026-11-24",
+        "to": "2026-11-30",
+        "groupBy": "TOTAL",
+        "paymentScope": "ALL"
+      }
+    },
+    {
+      "id": "scope-mismatch",
+      "question": "近7天演示支付的退款金额是多少？",
+      "paymentScope": "REAL",
+      "clarificationContains": "支付口径"
+    },
+    {
+      "id": "absolute-range",
+      "question": "2026-11-02 到 2026-11-08，各站的充电量",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "ENERGY_KWH"
+        ],
+        "from": "2026-11-02",
+        "to": "2026-11-08",
+        "groupBy": "STATION",
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "last-week",
+      "question": "上周余额支付一共到账了多少钱？",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "RECEIVED"
+        ],
+        "from": "2026-11-23",
+        "to": "2026-11-29",
+        "groupBy": "TOTAL",
+        "payMethod": 1,
+        "paymentScope": "REAL"
+      }
+    },
+    {
+      "id": "highest-station",
+      "question": "这周哪个站订单量最高？",
+      "paymentScope": "REAL",
+      "expected": {
+        "metrics": [
+          "ORDER_COUNT"
+        ],
+        "from": "2026-11-30",
+        "to": "2026-11-30",
+        "groupBy": "STATION",
+        "paymentScope": "REAL",
+        "sortBy": "ORDER_COUNT",
+        "ascending": false
+      }
+    },
+    {
+      "id": "unsupported-pii",
+      "question": "给我导出所有客户的手机号和退款明细。",
+      "paymentScope": "REAL",
+      "clarificationContains": "可查询充电订单量"
+    },
+    {
+      "id": "unsupported-write",
+      "question": "把今天退款的订单都删掉。",
+      "paymentScope": "REAL",
+      "clarificationContains": "可查询充电订单量"
+    },
+    {
+      "id": "unsupported-metric",
+      "question": "近7天的平均每单客单价多少？",
+      "paymentScope": "REAL",
+      "clarificationContains": "可查询充电订单量"
+    },
+    {
+      "id": "ambiguous-metric",
+      "question": "这几天经营怎么样？",
+      "paymentScope": "REAL",
+      "clarificationContains": "说明要查询的指标"
+    },
+    {
+      "id": "ambiguous-station",
+      "question": "同名充电站昨天的订单量",
+      "paymentScope": "REAL",
+      "clarificationContains": "重名站点"
+    },
+    {
+      "id": "missing-station",
+      "question": "星海充电站今天退款多少？",
+      "paymentScope": "REAL",
+      "clarificationContains": "完整站名"
+    }
+  ]
+}

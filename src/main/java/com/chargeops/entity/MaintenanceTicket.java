@@ -11,10 +11,7 @@ import java.time.LocalDateTime;
 /**
  * 运维工单（对应 {@code maintenance_ticket} 表）
  *
- * <p> {@code source} 区分人建的还是 AI 建的。区分它不是为了统计，是为了排查：
- * AI 生成的内容只在 {@code content} 里，{@code title} 也是模型给的，
- * 所以看到 {@code source = 2} 的工单时，「写得不对」的第一嫌疑是检索没召回文档，
- * 而不是运维人员理解错了。
+ * <p> {@code source} 保留人工或 AI 助手确认建单的历史来源。
  */
 @Data
 @Builder

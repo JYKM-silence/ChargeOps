@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  DASHBOARD_CONCURRENCY, DASHBOARD_SAMPLE_LIMIT, MAX_PAGE_SIZE, ORDER_STATUS_LIST, TONE_VAR,
-  defaultOrderRange, formatMoney, formatRelative, formatServerTime, type AdminOrderVO,
+  DASHBOARD_CONCURRENCY, ORDER_STATUS_LIST, TONE_VAR,
+  defaultOrderRange, formatRelative, formatServerTime,
+  type AdminOrderVO, type AnalyticsMetric,
 } from '@chargeops/shared'
-import { aggregateSample, fetchOrderSample, fetchTotal, mapLimit, type CountKey } from '@/api/dashboard'
+import { fetchAnalyticsOverview } from '@/api/analytics'
+import { fetchRecentOrders, fetchTotal, mapLimit, type CountKey } from '@/api/dashboard'
 import { pageOrders } from '@/api/order'
 import CoIcon from '@/components/CoIcon.vue'
 import type { IconName } from '@/components/icons'
 import EmptyState from '@/components/EmptyState.vue'
 import OrderStatusTag from '@/components/OrderStatusTag.vue'
 import MoneyText from '@/components/MoneyText.vue'
+import AnalyticsAsk from './analytics/AnalyticsAsk.vue'
+import AnalyticsDetails from './analytics/AnalyticsDetails.vue'
+import { formatMetric, METRICS, PAYMENT_SCOPE_LABELS, type AnalyticsDetailTarget } from './analytics/presentation'
 
 const router = useRouter()
 const range = defaultOrderRange()
-const period = `${range.begin.slice(0, 10).replaceAll('-', '.')} — ${range.end.slice(5, 10).replace('-', '.')}`
 
 interface AsyncCard<T> {
   state: 'loading' | 'done' | 'error'
@@ -45,6 +49,20 @@ function asyncCard<T>(fetchValue: () => Promise<T>): AsyncCard<T> {
   return card
 }
 
+const overview = asyncCard(fetchAnalyticsOverview)
+const overviewMetrics: AnalyticsMetric[] = ['ORDER_COUNT', 'ENERGY_KWH', 'RECEIVED', 'REFUNDED']
+const detailTarget = ref<AnalyticsDetailTarget | null>(null)
+
+function overviewValue(metric: AnalyticsMetric): string {
+  if (!overview.value) return '—'
+  return formatMetric(metric, overview.value.rows[0]?.values[metric] ?? '0')
+}
+
+function openOverviewDetails(metric: AnalyticsMetric): void {
+  if (!overview.value) return
+  detailTarget.value = { query: overview.value.query, metric, label: '近 7 天合计' }
+}
+
 const resources: { key: CountKey; label: string; icon: IconName; to: string }[] = [
   { key: 'station', label: '充电站', icon: 'station', to: '/station' },
   { key: 'charger', label: '充电桩', icon: 'charger', to: '/charger' },
@@ -55,22 +73,14 @@ const resourceCards = resources.map(resource => ({
   ...resource, card: asyncCard(() => fetchTotal(resource.key)),
 }))
 
-const sample = asyncCard(() => fetchOrderSample(range))
-const stats = computed(() => sample.value && aggregateSample(sample.value.rows))
-const recentOrders = computed(() => sample.value?.rows.slice(0, 8) ?? [])
-
-// 单页覆盖全量时，所有状态都来自同一次响应。跨页或缺页时仍按状态获取服务端总数。
-const singlePageCounts = computed(() => {
-  const data = sample.value
-  if (!data?.complete || data.totalInRange > MAX_PAGE_SIZE || !stats.value) return null
-  return new Map(stats.value.statusCounts.map(status => [status.code, status.count]))
-})
-
+const recent = asyncCard(() => fetchRecentOrders(range))
 const statusCards = ORDER_STATUS_LIST.map(status => ({
   ...status,
   card: asyncCard(async () => {
-    const count = singlePageCounts.value?.get(status.code)
-    if (count !== undefined) return count
+    const data = recent.value
+    if (data && data.records.length === data.total) {
+      return data.records.filter(order => order.status === status.code).length
+    }
     const result = await pageOrders({
       status: status.code, pageNum: 1, pageSize: 1,
       createTimeFrom: range.begin, createTimeTo: range.end,
@@ -80,26 +90,21 @@ const statusCards = ORDER_STATUS_LIST.map(status => ({
 }))
 const maxStatusCount = computed(() => Math.max(1, ...statusCards.map(item => item.card.value ?? 0)))
 
-const coverage = computed(() => {
-  const data = sample.value
-  if (!data) return ''
-  if (data.complete) return `已统计全部 ${data.rows.length} 单`
-  const parts = [`金额与电量样本 ${data.rows.length} / ${data.totalInRange} 单`]
-  if (data.truncated) parts.push(`采样上限 ${DASHBOARD_SAMPLE_LIMIT} 单`)
-  if (data.failedPages) parts.push(`${data.failedPages} 页加载失败`)
-  return parts.join(' · ')
+async function loadRecentAndStatus(): Promise<void> {
+  await recent.load()
+  await mapLimit(2, statusCards, ({ card }) => card.load())
+}
+
+onMounted(() => {
+  const tasks = [overview.load, ...resourceCards.map(({ card }) => card.load)]
+  void Promise.all([
+    mapLimit(DASHBOARD_CONCURRENCY - 2, tasks, load => load()),
+    loadRecentAndStatus(),
+  ])
 })
 
-async function loadDashboard(): Promise<void> {
-  await mapLimit(DASHBOARD_CONCURRENCY, resourceCards, item => item.card.load())
-  // 样本翻页也有并发上限，各批依次执行，避免叠加请求。
-  await sample.load()
-  await mapLimit(DASHBOARD_CONCURRENCY, statusCards, item => item.card.load())
-}
-onMounted(loadDashboard)
-
 function openOrder(row: AdminOrderVO): void {
-  void router.push(`/order/${row.id}`)
+  void router.push('/order/' + row.id)
 }
 </script>
 
@@ -107,32 +112,39 @@ function openOrder(row: AdminOrderVO): void {
   <div class="dashboard">
     <section class="overview" aria-labelledby="overview-title">
       <div class="overview-copy">
-        <p class="period co-num"><CoIcon name="clock" :size="15" />{{ period }}</p>
+        <p class="period co-num">
+          <CoIcon name="clock" :size="15" />
+          <template v-if="overview.value">{{ overview.value.query.from }} 至 {{ overview.value.query.to }}（北京时间）</template>
+          <template v-else>北京时间</template>
+        </p>
         <h2 id="overview-title">近 7 天运营概览</h2>
-        <dl class="metrics co-num" :aria-busy="sample.state === 'loading'">
-          <div>
-            <dt>订单量</dt>
-            <dd><router-link to="/order">{{ sample.value?.totalInRange ?? '—' }}<small>单</small></router-link></dd>
-          </div>
-          <div>
-            <dt>已支付金额</dt>
-            <dd><small>¥</small>{{ stats ? formatMoney(stats.paidAmount) : '—' }}</dd>
-          </div>
-          <div>
-            <dt>充电量</dt>
-            <dd>{{ stats ? formatMoney(stats.energyKwh) : '—' }}<small>kWh</small></dd>
+        <dl class="metrics co-num" :aria-busy="overview.state === 'loading'">
+          <div v-for="metric in overviewMetrics" :key="metric">
+            <dt :title="'按' + METRICS[metric].event + '统计'">{{ METRICS[metric].label }}</dt>
+            <dd>
+              <button v-if="overview.value" type="button" class="overview-value"
+                :aria-label="'查看近 7 天' + METRICS[metric].label + '明细，' + overviewValue(metric) + METRICS[metric].unit"
+                @click="openOverviewDetails(metric)">{{ overviewValue(metric) }}<small>{{ METRICS[metric].unit }}</small></button>
+              <span v-else>—</span>
+            </dd>
           </div>
         </dl>
-        <p v-if="sample.state === 'error'" class="scope error" role="status">
-          订单数据加载失败
-          <button type="button" class="text-button" @click="sample.load">重试</button>
+        <p v-if="overview.state === 'error'" class="scope error" role="status">
+          运营概览加载失败
+          <button type="button" class="text-button" :title="overview.error" @click="overview.load">重试</button>
         </p>
-        <p v-else class="scope">
-          {{ coverage || '正在统计订单…' }}<template v-if="coverage"> · 金额仅含当前已支付的钱包和商户订单</template>
-          <button v-if="sample.value?.failedPages" type="button" class="text-button" @click="sample.load">重新加载</button>
+        <p v-else class="scope" role="status">
+          <template v-if="overview.value">
+            <span>{{ PAYMENT_SCOPE_LABELS[overview.value.query.paymentScope] }}</span>
+            <span> · 含余额与正式支付渠道</span>
+          </template>
+          <template v-else>正在加载运营概览…</template>
         </p>
       </div>
     </section>
+
+    <AnalyticsAsk @open-details="detailTarget = $event" />
+    <AnalyticsDetails :target="detailTarget" @close="detailTarget = null" />
 
     <section class="resources" aria-label="运营资源总数">
       <article v-for="item in resourceCards" :key="item.key" class="resource">
@@ -155,9 +167,9 @@ function openOrder(row: AdminOrderVO): void {
           <h2 id="recent-title">最近订单</h2>
           <router-link class="panel-link" to="/order">全部订单 <CoIcon name="chevron-right" :size="14" /></router-link>
         </div>
-        <EmptyState v-if="sample.state === 'error'" kind="error" title="订单加载失败"
-          :description="sample.error" @retry="sample.load" />
-        <el-table v-else v-loading="sample.state === 'loading'" :data="recentOrders" row-key="id"
+        <EmptyState v-if="recent.state === 'error'" kind="error" title="订单加载失败"
+          :description="recent.error" @retry="recent.load" />
+        <el-table v-else v-loading="recent.state === 'loading'" :data="recent.value?.records ?? []" row-key="id"
           empty-text="近 7 天暂无订单" @row-dblclick="openOrder">
           <el-table-column label="订单号" min-width="168">
             <template #default="{ row }"><router-link class="order-link co-num" :to="`/order/${row.id}`">{{ row.orderNo }}</router-link></template>
@@ -175,13 +187,12 @@ function openOrder(row: AdminOrderVO): void {
             <template #default="{ row }"><span class="co-num" :title="formatServerTime(row.createTime) ?? ''">{{ formatRelative(row.createTime) }}</span></template>
           </el-table-column>
         </el-table>
-        <p v-if="sample.value && !sample.value.complete" class="table-note">显示已加载样本中最近的 {{ recentOrders.length }} 单</p>
       </section>
 
       <section class="panel distribution" aria-labelledby="status-title">
         <div class="panel-heading">
           <h2 id="status-title">订单状态分布</h2>
-          <span class="period-label">近 7 天 · 单</span>
+          <span class="period-label">近 7 天建单 · 全部支付口径</span>
         </div>
         <ul class="bars">
           <li v-for="item in statusCards" :key="item.code">
@@ -229,7 +240,7 @@ function openOrder(row: AdminOrderVO): void {
     url('@chargeops/shared/assets/charging-station.webp') 65% 52% / cover no-repeat;
 }
 
-.overview-copy { max-width: 63%; }
+.overview-copy { max-width: 74%; }
 .period, .panel-link, .text-button { color: var(--co-primary-strong); }
 .period, .panel-link {
   display: inline-flex;
@@ -251,7 +262,7 @@ function openOrder(row: AdminOrderVO): void {
   gap: 10px clamp(18px, 2.4vw, 42px);
   margin: 0;
 }
-.metrics dt, .resource-label, .period-label, .scope, .table-note {
+.metrics dt, .resource-label, .period-label, .scope {
   color: #53657a;
   font-size: 13px;
 }
@@ -263,8 +274,8 @@ function openOrder(row: AdminOrderVO): void {
   letter-spacing: -.035em;
 }
 .metrics dd small { padding: 0 3px; font-size: .49em; font-weight: 550; }
-.metrics a { color: inherit; text-decoration: none; }
-.metrics a:hover, .order-link:hover, .panel-link:hover { text-decoration: underline; }
+.overview-value { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; text-align: left; }
+.overview-value:hover, .order-link:hover, .panel-link:hover { text-decoration: underline; }
 .scope { margin: 14px 0 0; font-size: 12px; line-height: 1.55; }
 .error { color: var(--co-danger-strong); }
 
@@ -312,7 +323,6 @@ function openOrder(row: AdminOrderVO): void {
 .orders :deep(.el-table .cell) { white-space: nowrap; }
 .orders :deep(.el-table__cell:first-child .cell) { padding-left: 20px; }
 .orders :deep(.el-table__cell:last-child .cell) { padding-right: 16px; }
-.table-note { margin: 8px 20px 0; }
 .bars { list-style: none; margin: 0; padding: 0 20px 8px; }
 .bars li { display: grid; grid-template-columns: 94px minmax(25px, 1fr) minmax(30px, auto); align-items: center; gap: 10px; min-height: 34px; }
 .bar-label { color: var(--co-text-2); font-size: 13px; }
@@ -334,7 +344,7 @@ function openOrder(row: AdminOrderVO): void {
 @container (max-width: 520px) {
   .overview-copy { max-width: none; }
   .overview::before { inset: 0 0 auto 60%; height: 80px; opacity: .55; mask-image: linear-gradient(#000 35%, transparent); }
-  .metrics { gap: 12px 18px; }
+  .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .resource-link { gap: 8px; padding: 12px; }
   .resource-icon { flex-basis: 32px; height: 32px; border-radius: 9px; }
   .resource-data strong { font-size: 21px; }

@@ -66,7 +66,7 @@ class MaintenanceTicketServiceImplTest {
 
     private static long SEQ = 0;
 
-    /** 前后各扫一次，理由见 {@code OpsToolsTest#cleanUp}：崩过的上一轮不能毒到这一轮 */
+    /** 每轮测试前后清理本类写入的测试数据。 */
     @BeforeEach
     @AfterEach
     void cleanUp() {

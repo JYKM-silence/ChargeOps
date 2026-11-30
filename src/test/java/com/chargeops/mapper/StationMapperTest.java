@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -129,6 +130,23 @@ class StationMapperTest {
         assertNotNull(station.getId());
         createdIds.add(station.getId());
         return station;
+    }
+
+    @Test
+    @DisplayName("经营问数：站名按原字节匹配，并识别问句中的更长站名")
+    void analyticsStationNamesRequireExactSpelling() {
+        BaseContext.setCurrentId(1L);
+        String name = "É光谷充电站-" + System.nanoTime();
+        String longerName = "新" + name;
+        Station first = insertMinimal(uniqueCode());
+        Station second = insertMinimal(uniqueCode());
+        stationMapper.update(Station.builder().id(first.getId()).name(name).build());
+        stationMapper.update(Station.builder().id(second.getId()).name(longerName).build());
+
+        assertEquals(List.of(first.getId()), stationMapper.findIdsByExactName(name));
+        assertTrue(stationMapper.findIdsByExactName(name.replace("É", "e")).isEmpty());
+        assertFalse(stationMapper.hasLongerNameInQuestion(name, "查询" + name + "的订单量"));
+        assertTrue(stationMapper.hasLongerNameInQuestion(name, "查询" + longerName + "的订单量"));
     }
 
     // ==================== INSERT / @AutoFill ====================

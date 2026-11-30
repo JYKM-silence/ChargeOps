@@ -2,24 +2,15 @@
 
 [![CI](https://github.com/JYKM-silence/ChargeOps/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JYKM-silence/ChargeOps/actions/workflows/ci.yml) [![Java 21](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/21/) [![MIT License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车主端 H5。车主可以下单、查看分时账单并用钱包余额支付，运营人员可以管理站点、设备、电价和工单，并用 AI 助手排查充电桩故障。
+ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车主端 H5。车主可以下单、查看分时账单并用钱包余额支付，运营人员可以管理站点、设备、电价和工单，并在工作台查询充电经营数据。
 
-[界面速览](#界面速览) · [快速启动](#快速启动) · [订单 API 演示](docs/投递验收.md#订单演示) · [AI 运维演示](docs/AI运维助手.md)
+[界面速览](#界面速览) · [快速启动](#快速启动) · [订单 API 演示](docs/投递验收.md#订单演示) · [充电经营问数](#充电经营问数)
 
 ## 界面速览
 
-| 管理端 · 充电订单 | 管理端 · AI 运维助手 |
+| 管理端 · 充电订单 | 车主端 H5 首页 |
 | --- | --- |
-| ![充电订单管理列表](docs/images/admin-orders.png) | ![运维助手问答界面](docs/images/admin-ai-assistant.png) |
-
-<details>
-<summary>查看运营工作台和车主端 H5</summary>
-
-| 运营工作台 | 车主端 H5 |
-| --- | --- |
-| ![充电站运营工作台](docs/images/admin-dashboard.png) | ![车主端 H5 首页](docs/images/h5-home.png) |
-
-</details>
+| ![充电订单管理列表](docs/images/admin-orders.png) | ![车主端 H5 首页](docs/images/h5-home.png) |
 
 截图来自前端 Mock 模式。可以按下面的命令单独预览界面，也可以连接后端演示真实的业务接口。
 
@@ -33,11 +24,25 @@ ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车�
 | 电表异常挂账 | 保留原始读数和异常原因。运营人员核对后可免收费关单，状态变更、资金解冻和操作记录在同一事务提交。[订单 API 演示](docs/投递验收.md#订单演示) |
 | 站点详情缓存 | 逻辑过期后先返回旧快照，由持锁线程异步刷新。站点变更提交后撤销快照和重建锁。[缓存设计](docs/设计决策.md#30-站点详情用-cache-aside写路径只在数据库提交后删缓存) |
 
-## AI 运维助手
+## 充电经营问数
 
-在管理端问「1 号桩报通信中断，怎么排查？」后，后台先通过 **RAG** 找运维手册片段，模型再按需通过 **Tool Calling** 查询设备状态、近期告警和历史工单。模型汇总信息生成建议，页面展示本轮检索到的参考资料。助手可准备工单草稿。登录的运维人员核对后确认，服务端将同一份草稿转为一张正式工单。
+在管理端打开 **工作台 → 充电经营问数**，例如输入「近 7 天各站实收金额，从高到低」或「本月每天充电量和订单量」。可以按站点、日期分组，筛选支付方式和口径，点击指标查看对应的订单明细。
 
-本地 AI 栈使用 **Spring AI、Ollama、Qwen3、bge-m3 和 pgvector**。支持同一会话内追问，以及单独查看知识库召回结果。业务数据保存在 MySQL，pgvector 用于文档检索。[AI 演示、工具和评估](docs/AI运维助手.md)
+Spring AI 调用 Ollama 将问题解析为结构化查询。后端校验指标、日期、站点及支付条件后，用预定义的 MyBatis SQL 对符合条件的 MySQL 订单做全量聚合。可查询订单量、充电量、实收金额和退款金额，分别按建单、充电结束、收款和退款的日期统计。日期采用中国标准时间。旧订单按数据库已记录的业务时间归属。
+
+工作台概览和运维工单可随业务后端运行。使用自然语言查询时，安装 Ollama 并准备配置的聊天模型。
+
+```bash
+ollama pull qwen3:8b
+```
+
+模型地址和名称可通过 `CHARGE_OPS_OLLAMA_URL` 和 `CHARGE_OPS_OLLAMA_CHAT_MODEL` 指定。未部署 Ollama 的环境可用 `CHARGE_OPS_AI_CHAT_PROVIDER=none` 关闭模型调用。管理端 Mock 提供演示数据，可直接体验问数和指标明细。
+
+用本地模型运行标注评估，查看问题解析和澄清的准确率。MySQL 集成测试单独验证聚合金额与订单明细。
+
+```bash
+mvn test "-Dtest=AnalyticsQuestionLiveEvalTest" "-Danalytics.eval=true"
+```
 
 ## 快速启动
 
@@ -78,7 +83,7 @@ mvn spring-boot:run
 
 </details>
 
-Flyway 初始化开发库后，可打开 [Swagger UI](http://localhost:8081/swagger-ui.html) 查看接口。另开一个终端，在 `web` 目录运行 `pnpm dev`，同时启动连接真实后端的管理端和车主端。开发库的车主演示账号为 `13900000001`，管理端仍为 `admin`，密码均为 `123456`。AI 演示另需 pgvector 和本地 Ollama。
+Flyway 初始化开发库后，可打开 [Swagger UI](http://localhost:8081/swagger-ui.html) 查看接口。另开一个终端，在 `web` 目录运行 `pnpm dev`，同时启动连接真实后端的管理端和车主端。开发库的车主演示账号为 `13900000001`，管理端仍为 `admin`，密码均为 `123456`。
 
 ## 测试与项目边界
 

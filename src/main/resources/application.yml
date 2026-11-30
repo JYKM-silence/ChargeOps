@@ -40,47 +40,29 @@ spring:
         size: 4
       thread-name-prefix: chargeops-sched-
 
-  # 超时写在配置里而不是 @Bean 里：Spring AI 用的是 Boot 自动配置的那个
-  # RestClient.Builder，容器里这几个键对它同样生效，为此写一个 Java 配置类是多余的。
-  #
-  # read-timeout 默认的 30s 不够：一次带工具调用的问答要等模型多轮往返。
-  # 超时抛的是 ResourceAccessException，前端看到「AI 响应超时」，用户会重试，也就是白等两次。
+  # Ollama 使用 Boot 管理的 RestClient。微信支付使用独立的 HTTP 客户端。
   http:
     clients:
       connect-timeout: 5s
-      read-timeout: 60s
+      read-timeout: ${CHARGE_OPS_OLLAMA_READ_TIMEOUT:30s}
 
   ai:
-    # 供应商是 Ollama，装在本机。这里没有「把用不到的自动配置关掉」那一串，
-    # 因为 Ollama 不需要密钥，没有「密钥为空但 bean 照样建」这个问题。
-    #
-    # 换回云 API 时那一串是必须的：那些自动配置类的默认值是「装配」而不是「不装配」
-    # （matchIfMissing = true），密钥为空时它们照样去建 bean，在建的过程中 Assert 失败，
-    # 把应用和 mvn test 一起带崩。实测漏关一个，382 个测试里 282 个报上下文加载失败。
     model:
-      chat: ollama
-      embedding: ollama
+      chat: ${CHARGE_OPS_AI_CHAT_PROVIDER:ollama}
+      embedding: none
+
+    # Spring AI 2.0 将 max-attempts 传给 maxRetries。0 表示只发起一次请求。
+    retry:
+      max-attempts: 0
 
     ollama:
       base-url: ${CHARGE_OPS_OLLAMA_URL:http://localhost:11434}
-
+      init:
+        pull-model-strategy: never
       chat:
-        # qwen3 是目前本地模型里工具调用最稳的一档。8G 显存放得下 8b 的量化版，
-        # 显存更大可以换 qwen3:14b，代码一行不用改。
         model: ${CHARGE_OPS_OLLAMA_CHAT_MODEL:qwen3:8b}
-
-        # 关掉思维链。qwen3 默认先输出一段 reasoning 再给答案，那对调试有用，
-        # 但会把响应时间成倍拉长，而且每一轮工具调用都要重新生成一遍。
         think: false
-
-        # 低温度：答案要以检索到的文档片段和工具返回的真实数据为准，不需要模型发挥。
-        # 调高会让它在没有依据时也把话说圆。
         temperature: 0.0
-
-      embedding:
-        # 1024 维，必须和 AiOpsProperties 里的 dimensions 一致。
-        # 换向量模型要重建索引：不同模型的向量空间不可比，混用会检索出完全不相关的东西
-        model: ${CHARGE_OPS_OLLAMA_EMBEDDING_MODEL:bge-m3}
 
 mybatis:
   # XML 在 resources/mapper 下，和 Mapper 接口的包路径不一致，所以必须在这里声明位置
@@ -159,31 +141,6 @@ chargeops:
     # 同时被 LocalFileStorage（拼 URL）和 WebMvcConfiguration（注册静态资源映射）使用，必须一致。
     # 不要配成 /api 开头 —— 那个前缀被 JWT 拦截器盯着，图片会全部裂掉且日志里一条报错都没有
     url-path: /img
-
-  ai-ops:
-    # 向量库的连接信息在 profile 里（application-dev.yml / application-prod.yml），
-    # 和 MySQL、Redis 一样属于环境属性。这里放的是不随环境变的检索质量参数。
-
-    # 相似度下限，低于它的片段不进提示词，也不出现在检索探针里。
-    #
-    # 0.0 表示不过滤，也就是「检索到什么就给什么」，模型只靠系统提示词里那句
-    # 「资料里没有的就说没有」兜着。
-    #
-    # ⚠️ 0.0 是当前的**未标定值**，不是量出来的结果。标定它需要本机 Ollama 装好
-    # bge-m3、pgvector 容器在跑，然后：
-    #   mvn test -Dtest=RagRetrievalEvalTest -Drag.eval=true
-    # 输出里有一张阈值扫描表（每个阈值下的 recall@1/recall@4/MRR 和否定样本误召回）
-    # 和两端分数（命中条目的最低分 vs 否定样本的最高分），阈值取在两者之间。
-    # 调高会让部分弱相关但真有用的召回一起消失，所以那两个数要一起看。
-    # 标定完把结果记进 README 的「检索质量」一节（那一节现在写的是「阈值的实测值待补」）。
-    # 为什么宁可留着 0.0：仓库里不留没量过的正数 —— 一个看起来像调过的阈值，
-    # 下一个人会以为它有数据支撑，比明摆着的 0.0 危险。
-    similarity-threshold: 0.0
-
-    rewrite:
-      # 追问改写：把「那第二点具体怎么做」用会话历史补全成能独立检索的问题。
-      # 关掉它检索就完全按原问题走 —— 评估表里「追问组」那一行量的就是这两种情况的差。
-      enabled: true
 
   scheduled:
     # 这里放「多久扫一次」这类业务参数；「这个环境跑不跑任务」的开关在

@@ -210,7 +210,6 @@ export {
 
 export {
   DASHBOARD_CONCURRENCY,
-  DASHBOARD_SAMPLE_LIMIT,
   DEFAULT_PAGE_SIZE_UI,
   ORDER_DEFAULT_RANGE_DAYS,
   PHONE_SEARCH_MIN_LENGTH,
@@ -222,3 +221,8 @@ export type { DiffResult } from './domain/updateDiff'
 export { UNSETTABLE_FIELDS, diffUpdate, isEmptyDiff } from './domain/updateDiff'
 
 export { PERIOD_COLOR_VAR, PERIOD_TONE, periodColor, periodWeakColor, segmentWidthPercent } from './domain/segmentColor'
+
+export type {
+  AnalyticsMetric, AnalyticsGrouping, AnalyticsPaymentScope, AnalyticsQuery, AnalyticsRow,
+  AnalyticsReport, AnalyticsAskResult, AnalyticsDetailRequest, AnalyticsDetailRow,
+} from './types/analytics'
