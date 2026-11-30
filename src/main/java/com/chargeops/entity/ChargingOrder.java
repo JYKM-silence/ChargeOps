@@ -93,8 +93,17 @@ public class ChargingOrder implements Serializable {
     /** 结算后退回余额的部分（结算失败时剩余冻结的红冲依据） */
     private BigDecimal refundAmount;
 
-    /** {@code 1余额 2微信 3支付宝}。 本项目只有 1 能走通 */
+    /** {@code 1余额 2微信 3支付宝} */
     private Integer payMethod;
+
+    /** 建单时固定。wallet、demo 或 live，切换商户配置也不改变旧账单。 */
+    private String paymentMode;
+
+    /** 提交给支付平台的商户订单号，保持唯一，重复支付请求使用同一编号。 */
+    private String paymentReference;
+
+    /** 查询时从模拟充电会话取得。 */
+    private boolean simulatedCharging;
 
     private LocalDateTime payTime;
 

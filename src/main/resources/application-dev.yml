@@ -107,6 +107,10 @@ logging:
 # 开关放这里而不是 application.yml：「这个环境跑不跑后台任务」是环境属性。
 # 值必须显式为 true（@ConditionalOnProperty 没有 matchIfMissing）：漏配不会报错，只是任务静默不跑
 chargeops:
+  charging:
+    simulated-device: ${CHARGE_OPS_SIMULATED_DEVICE:true}
+  payments:
+    mode: ${CHARGE_OPS_PAYMENTS_MODE:demo}
   scheduling:
     enabled: true
 

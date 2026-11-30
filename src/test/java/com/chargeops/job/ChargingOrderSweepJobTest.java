@@ -670,6 +670,11 @@ class ChargingOrderSweepJobTest {
         }
 
         @Override
+        public void settleSimulated(Long orderId) {
+            throw new UnsupportedOperationException("本桩只实现 markPayFailed");
+        }
+
+        @Override
         public void refund(Long orderId, BigDecimal amount) {
             throw new UnsupportedOperationException("本桩只实现 markPayFailed");
         }

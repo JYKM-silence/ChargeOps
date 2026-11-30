@@ -5,6 +5,8 @@
   "description": "ChargeOps 前端工程：管理端后台 + 车主端 H5（pnpm workspace）",
   "type": "module",
   "scripts": {
+    "dev": "pnpm --parallel --filter @chargeops/admin --filter @chargeops/h5 run dev",
+    "dev:mock": "pnpm --parallel --filter @chargeops/admin --filter @chargeops/h5 run dev:mock",
     "dev:admin": "pnpm --filter @chargeops/admin dev",
     "dev:h5": "pnpm --filter @chargeops/h5 dev",
     "dev:admin:mock": "pnpm --filter @chargeops/admin dev:mock",

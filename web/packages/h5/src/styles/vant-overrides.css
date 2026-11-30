@@ -129,12 +129,9 @@ textarea,
   user-select: text;
 }
 
-/* ★ iOS 上输入框字号 < 16px 会自动放大整个页面。
-   Vant 的 field 默认是 14px，所以要么改大，要么保证 viewport 的
-   `maximum-scale=1`（index.html 里已经写了）。两条都做，防止
-   某个机型忽略 maximum-scale。 */
+/* 16px 避免 iOS 在聚焦输入框时自动放大，页面仍支持手势缩放。 */
 .van-field__control {
-  font-size: 15px;
+  font-size: 16px;
 }
 
 /* ★ 列表卡片化：Vant 的 cell 是「贴边通栏 + 上下细线」，看起来像系统设置页。
@@ -180,4 +177,22 @@ textarea,
 .van-tabbar--fixed ~ * .page-with-tabbar,
 .page-with-tabbar {
   padding-bottom: calc(52px + env(safe-area-inset-bottom) + 12px);
+}
+
+/* 桌面演示保留移动端的阅读宽度，固定栏与选枪弹层始终对齐内容区。 */
+@media (min-width: 680px) {
+  #app,
+  .van-nav-bar--fixed,
+  .van-tabbar--fixed,
+  .van-popup--bottom,
+  .van-sticky--fixed {
+    max-width: 640px;
+    margin-inline: auto;
+  }
+  .van-nav-bar--fixed,
+  .van-tabbar--fixed,
+  .van-popup--bottom,
+  .van-sticky--fixed {
+    right: 0;
+  }
 }

@@ -1,12 +1,7 @@
 /**
  * 车主端订单：建单 / 我的订单 / 详情 / 取消 / 支付。
  *
- * ★★ 这五条是车主端唯一「会动钱」的一组，所以每一条的鉴权/状态组合都不一样 ★★
- *   · `create` / `pageMine` / `getMine` / `cancel`：`assertActive` + 归属校验；
- *   · `pay`：**既不查账号状态，也不校验归属** —— 两条都不是漏写，
- *     前者是后端注释里写明的（补上它会制造一个死结），
- *     后者是后端的一个真实缺口（见 `pay` handler 上的注释）。
- *   把这五条按「同一种模式」复制粘贴，一定会在这两条上出错。
+ * MSW 使用钱包与人工启动流程。所有订单接口检查车主归属。
  *
  * ★ 建单的十步（站点/桩/枪 → 车辆 → 模板 → 估算 → 建单 → 抢枪 → 锁权益 →
  *   冻钱 → 事件）里，**只有前四步和「锁哪一份权益」在这里**：
@@ -44,6 +39,13 @@ function pathId(raw: string | undefined): number | null {
 
 export function memberOrderHandlers(ctx: MockContext): RequestHandler[] {
   return [
+    http.get('/api/member/charging-options', ({ request }) =>
+      envelope(ctx, () => {
+        const member = guardMember(ctx, request)
+        if (!member.ok) return member.response
+        return ok({ automaticCharging: false, paymentMode: 'disabled', wechat: false, alipay: false })
+      }),
+    ),
     /**
      * 建单。
      *
@@ -284,15 +286,7 @@ export function memberOrderHandlers(ctx: MockContext): RequestHandler[] {
      *   ★ 放行的方向也是对的：支付是**了结旧账**（电已经充进去了），
      *     不是产生新消费。真正要挡的是「被禁用了还能再建单」，那在 `create` 上。
      *
-     * ★★ 这个接口**不校验订单归属** —— 这是后端的真实缺口，mock 不替它补 ★★
-     *   后端 `pay(orderId)` 调的是 `loadOrder`（只按 id 查，没有 `member_id` 条件），
-     *   所以任何一个登录着的车主都能对别人的订单发起支付，扣的是**别人的**余额。
-     *   它不泄露任何数据（响应是空的）、只有拿得到订单 id 才做得到，
-     *   但它确实是一个缺口。mock 照抄的理由是「演示时要看到的每个行为都和真后端一致」：
-     *   在这里补一道真后端没有的校验，会让前端在某天真的接上后端时表现不同，
-     *   而那种差异正是 mock 最不该制造的东西。
-     *   ★ 归属校验只有在**查详情**时才有（`GET /orders/:id`），前端也是先拿到自己的
-     *     订单 id 才会去点支付 —— 所以这条路径在演示里永远走不到。
+     * 支付只允许订单的车主操作。
      *
      * ★ 支付的四种结果，全部由 `db.markPaid` 决定：
      *   CAS 失败（不是 4/6）→ 带前后状态的冲突句；
@@ -320,7 +314,7 @@ export function memberOrderHandlers(ctx: MockContext): RequestHandler[] {
         if (id === null) return fail(TEXT.UNKNOWN_ERROR)
 
         const order = ctx.db.orderById(id)
-        if (!order) return fail(TEXT.ORDER_NOT_FOUND)
+        if (!order || order.memberId !== g.ctx.memberId) return fail(TEXT.ORDER_NOT_FOUND)
 
         const result = ctx.db.markPaid(id)
         if (!result.ok) {

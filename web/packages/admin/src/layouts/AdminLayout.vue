@@ -1,14 +1,5 @@
 <script setup lang="ts">
-/**
- * 管理端主布局：深色侧边栏 + 浅色内容区。
- *
- * 「浅色精致风」的几条落点：
- *   · 侧边栏 `#1F2733`（**不是纯黑** —— 纯黑在浅色主题里显得割裂）
- *   · 选中项用「3px 主色左条 + 16% 主色底 + 白字」，而不是整块高亮
- *   · 内容区底色 `#F5F7FA`，卡片纯白 + 1px 描边 + 极弱阴影
- *   · 顶栏与内容区之间**不加分割线**，靠底色差建立层次（加线会显得碎）
- */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import CoIcon from '@/components/CoIcon.vue'
@@ -108,6 +99,15 @@ const pageTitle = computed(() => {
 })
 
 const collapsed = ref(false)
+const mobileMenuOpen = ref(false)
+const menuToggle = ref<HTMLButtonElement>()
+watch(() => route.fullPath, () => { mobileMenuOpen.value = false })
+
+function closeMobileMenu(): void {
+  if (!mobileMenuOpen.value) return
+  mobileMenuOpen.value = false
+  menuToggle.value?.focus()
+}
 
 async function handleLogout(): Promise<void> {
   try {
@@ -126,20 +126,36 @@ async function handleLogout(): Promise<void> {
 </script>
 
 <template>
-  <div class="layout" :class="{ 'is-collapsed': collapsed }">
-    <aside class="sidebar">
+  <div class="layout" :class="{ 'is-collapsed': collapsed, 'menu-open': mobileMenuOpen }" @keydown.esc="closeMobileMenu">
+    <header class="topbar">
+      <button ref="menuToggle" class="nav-toggle" type="button" aria-controls="admin-navigation"
+        :aria-expanded="mobileMenuOpen" aria-label="导航菜单" @click="mobileMenuOpen = !mobileMenuOpen">
+        <CoIcon name="menu" :size="20" />
+      </button>
+      <h1 class="page-title">{{ pageTitle }}</h1>
+      <div class="topbar-right">
+        <router-link to="/profile" class="user">
+          <span class="avatar">{{ session.displayName.slice(0, 1) }}</span>
+          <span class="user-name">{{ session.displayName }}</span>
+        </router-link>
+        <button class="icon-btn" type="button" title="退出登录" @click="handleLogout">
+          <CoIcon name="logout" :size="16" />
+        </button>
+      </div>
+    </header>
+
+    <aside id="admin-navigation" class="sidebar">
       <div class="brand">
         <span class="brand-mark"><CoIcon name="logo" :size="18" /></span>
-        <span v-show="!collapsed" class="brand-text">
+        <span class="brand-text">
           ChargeOps
           <em>充电运营后台</em>
         </span>
       </div>
 
-      <nav class="menu">
+      <nav class="menu" aria-label="主导航">
         <template v-for="(group, gi) in MENU" :key="gi">
-          <div v-if="group.title && !collapsed" class="menu-group-title">{{ group.title }}</div>
-          <div v-else-if="group.title" class="menu-group-divider" />
+          <div v-if="group.title" class="menu-group-title">{{ group.title }}</div>
 
           <router-link
             v-for="item in group.items"
@@ -148,66 +164,52 @@ async function handleLogout(): Promise<void> {
             class="menu-item"
             :class="{ 'is-active': activeMenu === item.path }"
             :title="collapsed ? item.title : undefined"
+            :aria-label="item.title"
+            @click="mobileMenuOpen = false"
           >
             <CoIcon :name="item.icon" :size="17" />
-            <span v-show="!collapsed" class="menu-text">{{ item.title }}</span>
+            <span class="menu-text">{{ item.title }}</span>
           </router-link>
         </template>
       </nav>
 
-      <button class="collapse-btn" type="button" @click="collapsed = !collapsed">
+      <button class="collapse-btn" type="button" :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+        :aria-expanded="!collapsed" @click="collapsed = !collapsed">
         <CoIcon :name="collapsed ? 'chevron-right' : 'chevron-left'" :size="15" />
         <span v-show="!collapsed">收起</span>
       </button>
     </aside>
 
-    <div class="main">
-      <header class="topbar">
-        <h1 class="page-title">{{ pageTitle }}</h1>
-        <div class="topbar-right">
-          <router-link to="/profile" class="user">
-            <span class="avatar">{{ session.displayName.slice(0, 1) }}</span>
-            <span class="user-name">{{ session.displayName }}</span>
-          </router-link>
-          <button class="icon-btn" type="button" title="退出登录" @click="handleLogout">
-            <CoIcon name="logout" :size="16" />
-          </button>
-        </div>
-      </header>
-
-      <main class="content">
-        <router-view v-slot="{ Component }">
-          <!-- 不加 transition：管理端是高频操作场景，
-               每次切页都做动画会让「快速来回切」变得烦躁 -->
-          <component :is="Component" />
-        </router-view>
-      </main>
-    </div>
+    <main class="content" @click="mobileMenuOpen = false"><router-view /></main>
   </div>
 </template>
 
 <style scoped>
 .layout {
-  display: flex;
-  min-height: 100vh;
+  --top-offset: 0px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "sidebar topbar" "sidebar content";
+  min-height: calc(100vh - var(--top-offset));
   background: var(--co-bg-page);
 }
 
+:global(.banner + .layout) { --top-offset: 34px; }
+
 /* ── 侧边栏 ─────────────────────────────────────────────────────────── */
 .sidebar {
+  grid-area: sidebar;
   display: flex;
   flex-direction: column;
   width: 220px;
-  flex-shrink: 0;
-  background: var(--co-sidebar-bg);
+  box-sizing: border-box;
+  border-right: 1px solid var(--co-border-light);
+  background: var(--co-bg-card);
   transition: width var(--co-duration) var(--co-ease);
   position: sticky;
-  top: 0;
-  height: 100vh;
-}
-
-.is-collapsed .sidebar {
-  width: 64px;
+  top: var(--top-offset);
+  height: calc(100dvh - var(--top-offset));
 }
 
 .brand {
@@ -215,7 +217,7 @@ async function handleLogout(): Promise<void> {
   align-items: center;
   gap: 10px;
   padding: 18px 16px 16px;
-  color: #fff;
+  color: #172e51;
 }
 
 .brand-mark {
@@ -234,7 +236,7 @@ async function handleLogout(): Promise<void> {
 .brand-text {
   display: flex;
   flex-direction: column;
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.2px;
   line-height: 1.2;
@@ -245,7 +247,7 @@ async function handleLogout(): Promise<void> {
   font-size: 11px;
   font-style: normal;
   font-weight: 400;
-  color: var(--co-sidebar-text);
+  color: #596a80;
   margin-top: 2px;
 }
 
@@ -260,14 +262,8 @@ async function handleLogout(): Promise<void> {
   padding: 14px 8px 6px;
   font-size: 11px;
   letter-spacing: 0.6px;
-  color: rgba(169, 180, 196, 0.55);
+  color: #66778b;
   white-space: nowrap;
-}
-
-.menu-group-divider {
-  height: 1px;
-  margin: 10px 8px;
-  background: var(--co-sidebar-divider);
 }
 
 .menu-item {
@@ -278,7 +274,7 @@ async function handleLogout(): Promise<void> {
   padding: 9px 10px;
   margin-bottom: 2px;
   border-radius: var(--co-radius-md);
-  color: var(--co-sidebar-text);
+  color: #41536a;
   font-size: 13.5px;
   text-decoration: none;
   white-space: nowrap;
@@ -287,14 +283,14 @@ async function handleLogout(): Promise<void> {
 }
 
 .menu-item:hover {
-  background: var(--co-sidebar-hover-bg);
-  color: #fff;
+  background: var(--co-bg-3);
+  color: var(--co-text-1);
 }
 
 .menu-item.is-active {
-  background: var(--co-sidebar-active-bg);
-  color: var(--co-sidebar-text-active);
-  font-weight: 500;
+  background: var(--co-primary-weak);
+  color: var(--co-primary-strong);
+  font-weight: 600;
 }
 
 /* ★ 选中标记是左侧 3px 主色条，不是整块高亮 ——
@@ -311,9 +307,11 @@ async function handleLogout(): Promise<void> {
   background: var(--co-primary);
 }
 
-.is-collapsed .menu-item {
-  justify-content: center;
-  padding: 10px 0;
+@media (min-width: 761px) {
+  .is-collapsed .sidebar { width: 64px; }
+  .is-collapsed .brand-text, .is-collapsed .menu-text { display: none; }
+  .is-collapsed .menu-item { justify-content: center; padding: 10px 0; }
+  .is-collapsed .menu-group-title { height: 1px; margin: 9px; padding: 0; background: var(--co-border-light); font-size: 0; }
 }
 
 .collapse-btn {
@@ -326,25 +324,21 @@ async function handleLogout(): Promise<void> {
   border: none;
   border-radius: var(--co-radius-md);
   background: transparent;
-  color: var(--co-sidebar-text);
+  color: #52657d;
   font-size: 12px;
   cursor: pointer;
 }
 
 .collapse-btn:hover {
-  background: var(--co-sidebar-hover-bg);
-  color: #fff;
+  background: var(--co-primary-weak);
+  color: var(--co-primary-strong);
 }
 
 /* ── 主区 ───────────────────────────────────────────────────────────── */
-.main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
+.nav-toggle { display: none; }
 
 .topbar {
+  grid-area: topbar;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -353,7 +347,7 @@ async function handleLogout(): Promise<void> {
   background: var(--co-bg-card);
   border-bottom: 1px solid var(--co-border-light);
   position: sticky;
-  top: 0;
+  top: var(--top-offset);
   z-index: 10;
 }
 
@@ -418,8 +412,46 @@ async function handleLogout(): Promise<void> {
 }
 
 .content {
-  flex: 1;
+  grid-area: content;
   padding: 20px 24px 32px;
   min-width: 0;
+}
+
+.layout :is(button, a):focus-visible { outline: 2px solid var(--co-primary); outline-offset: -2px; }
+
+@media (max-width: 760px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "topbar" "content";
+  }
+  .topbar { justify-content: flex-start; gap: 8px; padding: 0 12px; height: 48px; }
+  .topbar-right { margin-left: auto; }
+  .nav-toggle {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: var(--co-radius-md);
+    color: var(--co-primary-strong);
+    background: var(--co-primary-weak);
+  }
+  .sidebar {
+    display: none;
+    position: fixed;
+    inset: calc(var(--top-offset) + 48px) 0 auto;
+    z-index: 9;
+    width: auto;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--co-border);
+    box-shadow: var(--co-shadow-md);
+  }
+  .menu-open .sidebar { display: flex; }
+  .sidebar .brand, .collapse-btn { display: none; }
+  .menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 42dvh; padding: 8px 12px; }
+  .menu-group-title { grid-column: 1 / -1; padding-block: 7px 3px; }
+  .content { padding: 12px; }
 }
 </style>

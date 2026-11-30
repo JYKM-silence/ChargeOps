@@ -96,9 +96,8 @@ const RULES: readonly ActionRule[] = [
     to: 'conditional',
     ends: ['member'],
     confirm: true,
-    // 支付不需要请求体：金额取自订单账单，扣款方式固定走余额
     body: 'none',
-    hint: '从余额扣款。余额不足会转入「支付失败」，充值后可再次支付。',
+    hint: '按建单时选择的渠道支付账单，失败后可以重试。',
     unavailableReason: '只有「待支付」或「支付失败」的订单可以支付。',
   },
   {
@@ -122,7 +121,7 @@ const RULES: readonly ActionRule[] = [
     confirm: true,
     danger: true,
     body: 'none',
-    hint: '取消会释放冻结的金额。',
+    hint: '取消会释放充电枪，余额订单同时释放冻结金额。',
     unavailableReason: '只有「待启动」的订单可以取消；已经开始充电的订单不能取消。',
   },
   {
@@ -201,4 +200,4 @@ export function actionPath(action: OrderAction, orderId: number | string, end: E
  *   支付流程不能做乐观更新（见 http/locks.ts 的「四层防重」第 4 层）。
  */
 export const PAY_OUTCOME_HINT =
-  '支付结果由后端返回：余额充足则进入「已支付」，不足则转入「支付失败」并保留冻结金额。'
+  '支付结果以服务端订单状态为准。'

@@ -1,32 +1,9 @@
 <script setup lang="ts">
-/**
- * 订单详情（车主端）。
- *
- * 这一页要回答三个问题，顺序就是页面从上往下的顺序：
- *   ① 现在是什么状态、我该干什么（顶部大卡 + 待支付倒计时）
- *   ② 钱是怎么算出来的（费用明细 + 分段计费）
- *   ③ 为什么会变成这样（事件时间线 —— 这是**唯一**能回答它的地方）
- *
- * ★★ 后端没有幂等键 ★★
- *   `pay` / `cancel` 点两次就真的执行两次（不是「第二次被忽略」）。
- *   所以下面每个资金动作都套了**两层**：按钮级的 `useSubmitLock` +
- *   业务级的 `withActionLock`，缺一不可（各自能挡住的场景见 shared/http/locks.ts）。
- *   而且支付**不能做乐观更新** —— 余额够不够由后端在事务里判，前端预知不了。
- *
- * ★★ 这一页**不显示支付方式选择器** ★★
- *   支付方式在建单时就定了（`OrderCreateDTO.payMethod`），支付接口也没有请求体。
- *   这里只把 `payMethodLabel` 当只读信息展示。
- *
- * ★ 支付/取消成功后**只刷新本页**，不去通知订单列表 ★
- *   列表页（`/orders`）和详情页是两个相邻但独立的路由，App.vue 里**没有 keep-alive**，
- *   从详情返回列表时列表组件会重新挂载并重拉第一页 —— 它本来就是新的，
- *   不需要、也没有一个「标记列表过期」的接口可调。
- *   （`invalidateOptionsByTag` 是给**下拉框选项**缓存用的，跟订单列表无关，别用错。）
- */
+/** 车主订单状态、实际账单、支付渠道和设备事件。 */
 
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showConfirmDialog, showSuccessToast, showToast } from 'vant'
+import { showConfirmDialog, showToast } from 'vant'
 import {
   ORDER_STATUS,
   PENDING_PAY_MINUTES,
@@ -46,6 +23,8 @@ import {
   isActionLocked,
   isNoopEvent,
   isPositive,
+  isWalletPayment,
+  orderPaymentLabel,
   orderStatusMeta,
   pendingPayRemainMs,
   periodColor,
@@ -56,9 +35,9 @@ import {
   type ChargingSegmentVO,
   type Decimal,
 } from '@chargeops/shared'
-import { cancelOrder, getOrder, payOrder } from '@/api/order'
+import { cancelOrder, checkoutOrder, confirmDemoPayment, getOrder, payOrder, stopCharging } from '@/api/order'
 import { useAsyncDataOn } from '@/composables/useAsyncData'
-import { useSubmitLock, type UseSubmitLock } from '@/composables/useSubmitLock'
+import { useSubmitLock } from '@/composables/useSubmitLock'
 import MoneyText from '@/components/MoneyText.vue'
 import OrderStatusTag from '@/components/OrderStatusTag.vue'
 import PageState from '@/components/PageState.vue'
@@ -78,7 +57,7 @@ const orderId = computed(() => {
 const idValid = computed(() => /^\d+$/.test(orderId.value))
 
 const {
-  data: order,
+  data: loadedOrder,
   loading,
   failed,
   reload,
@@ -86,29 +65,32 @@ const {
   idValid.value ? getOrder(id) : Promise.resolve(null),
 )
 
+const order = computed(() => String(loadedOrder.value?.id) === orderId.value ? loadedOrder.value : null)
 const status = computed(() => order.value?.status ?? null)
 const meta = computed(() => orderStatusMeta(status.value))
 /** 大卡配色：浅底（`-weak`）+ 同色深字（`-strong`），不用纯色填充。 */
 const heroVars = computed(() => TONE_VAR[meta.value?.tone ?? 'info'])
 
-/**
- * 「现在该干什么」。
- *
- * ★ 和字典里的 `hint`（「这个状态是什么意思」）**刻意分开写**：
- *   两句话回答的是不同的问题，所以都要留 —— 大字给动作，小字给定义。
- */
-const HERO_ADVICE: Record<number, string> = {
-  [ORDER_STATUS.CREATED]: '还没开始充电。设备启动前可以取消，取消会释放冻结的金额。',
-  [ORDER_STATUS.CHARGING]: '正在充电，结束后会自动生成账单。',
-  [ORDER_STATUS.SETTLING]: '正在结算，账单通常几秒内生成。',
-  [ORDER_STATUS.PENDING_PAY]: '账单已生成，请在时限内完成支付。',
-  [ORDER_STATUS.PAID]: '已完成，无需再操作。',
-  [ORDER_STATUS.PAY_FAILED]: '上次扣款没成功，充值后可以重新支付。',
-  [ORDER_STATUS.REFUNDED]: '退款已回到余额。',
-  [ORDER_STATUS.CANCELLED]: '订单已取消，冻结的金额已释放。',
-  [ORDER_STATUS.ABNORMAL]: '系统算不出结算结果，已挂起等人工处理（不会自动重试）。',
-}
-const advice = computed(() => (status.value === null ? '' : (HERO_ADVICE[status.value] ?? '')))
+const wallet = computed(() => isWalletPayment(order.value?.payMethod))
+const channel = computed(() => order.value ? orderPaymentLabel(order.value.payMethod, order.value.paymentMode) : '')
+const advice = computed(() => {
+  const current = order.value
+  if (!current) return ''
+  switch (current.status) {
+    case ORDER_STATUS.CREATED: return '等待站点启动，充电开始前可取消订单。'
+    case ORDER_STATUS.CHARGING: return current.simulatedCharging
+      ? '正在模拟充电。结束充电后即可查看电量和账单。'
+      : '站点正在充电，结束后可在这里查看账单。'
+    case ORDER_STATUS.SETTLING: return '充电已结束，账单正在结算。'
+    case ORDER_STATUS.PENDING_PAY: return '账单已生成，请核对金额后完成支付。'
+    case ORDER_STATUS.PAID: return current.paymentMode === 'demo' ? '模拟支付已完成，未产生真实扣款。' : '支付已完成。'
+    case ORDER_STATUS.PAY_FAILED: return wallet.value ? '支付未完成，请确认可用余额后重试。' : '支付未完成，可使用原渠道重新支付。'
+    case ORDER_STATUS.REFUNDED: return wallet.value ? '退款已回到钱包余额。' : '退款已处理，请查看渠道记录。'
+    case ORDER_STATUS.CANCELLED: return '订单已关闭。'
+    case ORDER_STATUS.ABNORMAL: return '订单需由站点核实，处理原因记录在订单动态中。'
+    default: return ''
+  }
+})
 
 // ══════════════════════════════════════════════════════════════════════════
 // 待支付倒计时
@@ -215,32 +197,32 @@ const kpiCells = computed<KpiCell[]>(() => {
   const current = order.value
   if (!current) return []
 
+  const due = current.payAmount ?? current.totalAmount
   const cells: KpiCell[] = [
-    { key: 'total', label: '应付金额', amount: current.totalAmount, hint: '按分段计价合计' },
+    { key: 'total', label: '计费合计', amount: current.totalAmount, hint: '电费与服务费合计' },
     {
       key: 'paid',
-      label: '实付金额',
-      amount: isDeducted.value ? current.payAmount : null,
-      hint: isDeducted.value ? '已从余额扣除' : '支付后扣款',
-    },
-    {
-      key: 'frozen',
-      label: '冻结中',
-      // ★★ 这一格刻意**不给金额** ★★
-      //   车主端 VO 没有 `frozenAmount`（后端有意不暴露，见 ChargingOrderVO 的类注释），
-      //   而冻着的是**建单时的预估价**，与 `totalAmount`（实际账单）不是一个数。
-      //   拿账单额冒充冻结额，会造出一个用户永远对不上账的数字 —— 所以只说状态。
-      text: holdsMoney(current.status) ? '冻结中' : '已释放',
-      hint: holdsMoney(current.status) ? '仍占着余额，支付或取消后释放' : '已不占用余额',
+      label: isDeducted.value ? (current.paymentMode === 'demo' ? '模拟实付' : '实付金额') : '应付金额',
+      amount: due,
+      hint: isDeducted.value ? channel.value : '已计入套餐优惠',
     },
   ]
+  if (wallet.value) {
+    cells.push({
+      key: 'frozen',
+      label: '钱包预冻结',
+      text: holdsMoney(current.status) || current.status === ORDER_STATUS.ABNORMAL ? '待释放' : '已释放',
+      hint: '按建单时的预计费用预留',
+    })
+  } else {
+    cells.push({ key: 'channel', label: '支付渠道', text: channel.value, hint: '不冻结钱包余额' })
+  }
 
-  // 只在真的有过这两笔时才显示，避免每张订单上都挂两个「¥0.00」
   if (isPositive(current.refundAmount)) {
-    cells.push({ key: 'refund', label: '已退款', amount: current.refundAmount, hint: '已回到余额' })
+    cells.push({ key: 'refund', label: '已退款', amount: current.refundAmount, hint: wallet.value ? '已回到余额' : channel.value })
   }
   if (isPositive(current.discountAmount)) {
-    cells.push({ key: 'discount', label: '优惠抵扣', amount: current.discountAmount, hint: '权益抵扣，不从余额扣' })
+    cells.push({ key: 'discount', label: '套餐优惠', amount: current.discountAmount })
   }
 
   cells.push({
@@ -409,119 +391,132 @@ const timeline = computed<TimelineRow[]>(() =>
 // 底部操作
 // ══════════════════════════════════════════════════════════════════════════
 
-/**
- * 底部 bar 上显示哪些按钮 —— 一律问规则表。
- * ★ 页面里不写 `status === 4`：后端每次流转都是 `WHERE status = <来源>` 的条件更新，
- *   规则表抄的就是那些来源集合，改后端时这里自动跟着变。
- */
 const canPay = computed(() => canDo('pay', status.value, 'member'))
 const canCancel = computed(() => canDo('cancel', status.value, 'member'))
-/**
- * 「去充值」只在**支付失败(6)** 出现，而且必须与「重新支付」**同时**出现。
- * ★ 6 不是死路：`markPaid` 的谓词是 `status IN (4, 6)`，充值之后再点一次是真能成功的
- *   → 只给「去充值」会让人以为这单只能靠充值；只给「重新支付」又会在余额仍不够时
- *   让人反复戳同一个按钮。两个出口是一组。
- */
-const canRecharge = computed(() => status.value === ORDER_STATUS.PAY_FAILED)
-const hasBarAction = computed(() => canPay.value || canCancel.value || canRecharge.value)
-const payLabel = computed(() => (canRecharge.value ? '重新支付' : '去支付'))
+const canStop = computed(() => order.value?.simulatedCharging &&
+  (status.value === ORDER_STATUS.CHARGING || status.value === ORDER_STATUS.SETTLING))
+const canRecharge = computed(() => wallet.value && status.value === ORDER_STATUS.PAY_FAILED)
+const livePending = computed(() => order.value?.paymentMode === 'live' && canPay.value)
+const hasBarAction = computed(() => canPay.value || canCancel.value || canStop.value)
+const payLabel = computed(() => {
+  if (order.value?.paymentMode === 'demo') return '去模拟支付'
+  if (status.value === ORDER_STATUS.PAY_FAILED) return '重新支付'
+  return wallet.value ? '余额支付' : `去${channel.value}`
+})
 
-/** ★ 两个动作各自一把按钮锁：共用一把的话，取消的 pending 会让支付按钮也转圈。 */
-const { pending: paying, run: runPay } = useSubmitLock()
-const { pending: cancelling, run: runCancel } = useSubmitLock()
-
-/**
- * 套两层防重地执行一个资金动作。
- *
- * ★ 必须是 `run(() => withActionLock(...))` 这个组合：
- *   `withActionLock` 在冷却期内是**抛异常**（`ActionLockedError`）的，
- *   而 `run()` 把异常收敛成 `{status:'failed'}` —— 直接在 `run` 外面调它，
- *   这个异常会变成一个没人处理的 rejection。
- */
-async function submitLocked(
-  run: UseSubmitLock['run'],
-  key: string,
-  action: () => Promise<unknown>,
-  successText: string,
-): Promise<void> {
-  const outcome = await run(() => withActionLock(key, action))
-  if (outcome.status === 'skipped') return
-  if (outcome.status === 'failed') {
-    // ★ 只有「被动作锁拦下」需要在这里提示；其它错误 http 层已经弹过 toast 了，
-    //   再弹一次就是两条红条叠在一起。
-    if (isActionLocked(outcome.error)) showToast('操作正在处理中，请稍候再试')
-    return
-  }
-  showSuccessToast(successText)
-}
-
+// 操作仍互斥；停充后的付款属于另一笔请求，应允许立即点击。
+const { pending: acting, run } = useSubmitLock({ throttleMs: 0 })
 const refreshing = ref(false)
 async function onRefresh(): Promise<void> {
   try {
     await reload()
   } finally {
-    // ★ 必须复位，否则下拉头收不回去
     refreshing.value = false
   }
 }
 
-async function doPay(): Promise<void> {
+// 官方收银台的返回地址和前端按钮都不能确认收款。浏览器从缓存恢复时也要重新查单。
+function refreshOnReturn(): void {
+  if (document.visibilityState === 'visible' && livePending.value) void reload()
+}
+onMounted(() => {
+  window.addEventListener('pageshow', refreshOnReturn)
+  document.addEventListener('visibilitychange', refreshOnReturn)
+})
+onUnmounted(() => {
+  window.removeEventListener('pageshow', refreshOnReturn)
+  document.removeEventListener('visibilitychange', refreshOnReturn)
+})
+
+async function confirmAction(title: string, message: string, confirmButtonText: string): Promise<boolean> {
+  try {
+    await showConfirmDialog({ title, message, confirmButtonText, messageAlign: 'left' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function act(action: (current: ChargingOrderDetailVO) => Promise<void>): Promise<void> {
   const current = order.value
   if (!current) return
+  const outcome = await run(async () => {
+    try {
+      await action(current)
+    } finally {
+      if (String(current.id) === orderId.value) await reload()
+    }
+  })
+  if (outcome.status === 'failed' && isActionLocked(outcome.error)) showToast('操作正在处理中，请稍候再试')
+}
 
-  // ★ 二次确认里必须有金额 —— 这是「人」这一层的防重手段（见 shared/http/locks.ts 的表）：
-  //   代码挡不住「刷新页面后重试」，只能靠用户看清金额再点。
-  const amount = current.payAmount ?? current.totalAmount
-  const amountText = amount === null || amount === undefined ? '账单金额' : `¥${formatMoney(amount)}`
-  try {
-    await showConfirmDialog({
-      title: payLabel.value,
-      message:
-        `将从余额扣款 ${amountText}。\n` +
-        '余额不足时会转入「支付失败」，冻结的金额不会丢，充值后可以再付一次。',
-      messageAlign: 'left',
-      confirmButtonText: '确认支付',
-    })
-  } catch {
-    // ★ 用户点取消时 `showConfirmDialog` 是 **reject** 而不是 resolve(false)，
-    //   不 catch 会留下一个未处理的 rejection。
-    return
-  }
+async function doPay(): Promise<void> {
+  await act(async (current) => {
+    if (!canPay.value) return
+    const id = current.id
+    if (isWalletPayment(current.payMethod)) {
+      const amount = current.payAmount ?? current.totalAmount
+      if (amount == null) { showToast('账单金额尚未生成，请刷新订单'); return }
+      const confirmed = await confirmAction('余额支付', `将从钱包支付 ¥${formatMoney(amount)}，并释放本单预冻结金额。`, '确认支付')
+      if (confirmed && String(id) === orderId.value) await withActionLock(`order-pay:${id}`, () => payOrder(id))
+      return
+    }
+    const checkout = await withActionLock(`checkout:${id}`, () => checkoutOrder(id), 600)
+    if (String(id) !== orderId.value) return
+    if (!checkout || checkout.method !== current.payMethod) {
+      showToast('未能取得本单的收银台，请刷新后重试')
+      return
+    }
+    if (checkout.mode === 'settled') return
+    if (current.paymentMode && checkout.mode !== current.paymentMode) {
+      showToast('支付渠道信息有变化，请刷新后重试')
+      return
+    }
+    if (checkout.mode === 'demo') {
+      const name = orderPaymentLabel(checkout.method, 'demo')
+      const confirmed = await confirmAction(name,
+        `订单 ${current.orderNo}\n模拟支付金额 ¥${formatMoney(checkout.amount)}\n确认后记录模拟支付结果，不会从微信、支付宝或钱包扣款。`,
+        '确认模拟支付')
+      if (confirmed && String(id) === orderId.value) {
+        await withActionLock(`demo-payment:${id}`, () => confirmDemoPayment(id))
+      }
+      return
+    }
+    if (checkout.mode === 'live' && checkout.redirectUrl) {
+      try {
+        const url = new URL(checkout.redirectUrl)
+        if (url.protocol === 'https:' && !url.username && !url.password) {
+          window.location.assign(url.href)
+          return
+        }
+      } catch { /* 渠道没有返回有效的收银台地址。 */ }
+    }
+    showToast('官方收银台暂不可用，请稍后重试')
+  })
+}
 
-  // ★ 锁 key 里必须带订单 id（payload 的一部分）：不同订单的支付是**两个**动作，
-  //   不该被互相冷却掉；而同一订单的第二次点击几乎必然是重复提交。
-  await submitLocked(runPay, `order-pay:${current.id}`, () => payOrder(current.id), '支付成功')
-
-  // ★★ 不管成功还是失败都要重拉详情 ★★
-  //   支付结果前端预知不了：余额不够时**后端自己**会把订单 4 → 6 并写一条 abnormal 事件，
-  //   所以失败之后页面上的状态**会变**。不重拉的话，用户会看到一个
-  //   「明明提示失败了、却还显示待支付」的页面，然后用同一个余额再点一次。
-  await reload()
+async function doStop(): Promise<void> {
+  await act(async (current) => {
+    if (!canStop.value) return
+    const confirmed = current.status === ORDER_STATUS.SETTLING ||
+      await confirmAction('结束模拟充电', '将停止模拟设备，按本次电量和站点电价生成账单。', '结束并查看账单')
+    if (confirmed && String(current.id) === orderId.value) {
+      await withActionLock(`order-stop:${current.id}`, () => stopCharging(current.id))
+    }
+  })
 }
 
 async function doCancel(): Promise<void> {
-  const current = order.value
-  if (!current) return
-
-  try {
-    await showConfirmDialog({
-      title: '取消订单',
-      message: '取消后订单立即关闭，建单时冻结的金额会释放回余额，本单不产生任何费用。',
-      messageAlign: 'left',
-      confirmButtonText: '确认取消',
-    })
-  } catch {
-    return
-  }
-
-  await submitLocked(
-    runCancel,
-    `order-cancel:${current.id}`,
-    () => cancelOrder(current.id),
-    '订单已取消',
-  )
-  // ★ 取消会释放冻结金额、放掉充电枪，状态和金额都变了 —— 必须重拉，不能只改本地状态。
-  await reload()
+  await act(async (current) => {
+    if (!canCancel.value) return
+    const message = isWalletPayment(current.payMethod)
+      ? '取消后释放充电枪和钱包预冻结金额。'
+      : '取消后释放充电枪，本次订单不产生费用。'
+    const confirmed = await confirmAction('取消订单', message, '确认取消')
+    if (confirmed && String(current.id) === orderId.value) {
+      await withActionLock(`order-cancel:${current.id}`, () => cancelOrder(current.id))
+    }
+  })
 }
 
 function gotoRecharge(): void {
@@ -543,7 +538,7 @@ function goBack(): void {
   <div class="detail" :class="{ 'with-bar': hasBarAction }">
     <van-nav-bar fixed placeholder title="订单详情" left-arrow @click-left="goBack">
       <template #right>
-        <span class="nav-action" @click="onRefresh">刷新</span>
+        <button type="button" class="nav-action" @click="onRefresh">刷新</button>
       </template>
     </van-nav-bar>
 
@@ -571,7 +566,12 @@ function goBack(): void {
         </div>
 
         <p class="hero-advice" :style="{ color: heroVars.strong }">{{ advice }}</p>
-        <p v-if="meta" class="hero-hint">{{ meta.hint }}</p>
+        <p class="hero-hint">
+          <span v-if="order.simulatedCharging">模拟设备 · </span>{{ channel }}
+          <span v-if="order.paymentMode === 'demo'"> · 不产生真实扣款</span>
+        </p>
+        <p v-if="livePending" class="hero-hint">已在官方收银台付款？<button type="button" class="nav-action" @click="onRefresh">刷新收款状态</button></p>
+        <p v-if="failed" class="hero-hint" role="status">订单刷新失败，当前显示上次查询结果。</p>
 
         <!-- 倒计时：只有「4 待支付」有。remainMs 为 null 说明 createTime 解析不出来，
              那时宁可不显示，也不要显示一个恒为 00:00 的假倒计时。 -->
@@ -719,7 +719,7 @@ function goBack(): void {
           :value="order.stopReasonLabel"
         />
         <!-- ★ 支付方式在建单时就定了，这里只是**只读展示**，不是选择器 -->
-        <van-cell title="支付方式" :value="order.payMethodLabel ?? '-'" />
+        <van-cell title="支付方式" :value="channel" />
         <van-cell v-if="order.settleTime" title="结算时间" :value="formatCn(order.settleTime) ?? '-'" />
         <van-cell v-if="order.payTime" title="支付时间" :value="formatCn(order.payTime) ?? '-'" />
         <van-cell v-if="order.refundTime" title="退款时间" :value="formatCn(order.refundTime) ?? '-'" />
@@ -735,12 +735,15 @@ function goBack(): void {
         round
         plain
         type="danger"
-        :loading="cancelling"
+        :loading="acting"
         @click="doCancel"
       >
         取消订单
       </van-button>
-      <van-button v-if="canRecharge" class="bar-btn" round plain type="primary" @click="gotoRecharge">
+      <van-button v-if="canStop" class="bar-btn" round type="primary" :loading="acting" @click="doStop">
+        {{ status === ORDER_STATUS.SETTLING ? '重试结算' : '结束充电' }}
+      </van-button>
+      <van-button v-if="canRecharge" class="bar-btn" round plain type="primary" :disabled="acting" @click="gotoRecharge">
         去充值
       </van-button>
       <van-button
@@ -748,7 +751,7 @@ function goBack(): void {
         class="bar-btn"
         round
         type="primary"
-        :loading="paying"
+        :loading="acting"
         @click="doPay"
       >
         {{ payLabel }}
@@ -769,6 +772,9 @@ function goBack(): void {
 }
 
 .nav-action {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   font-size: 13px;
   color: var(--co-primary);
   /* ★ 触摸反馈走 `:active`：H5 上没有 hover，只写 hover 等于没有反馈 */
@@ -1134,6 +1140,9 @@ function goBack(): void {
 /* ── 底部操作栏 ─────────────────────────────────────────────────────── */
 
 .action-bar {
+  box-sizing: border-box;
+  max-width: 640px;
+  margin-inline: auto;
   position: fixed;
   left: 0;
   right: 0;

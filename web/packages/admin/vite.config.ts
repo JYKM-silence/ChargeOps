@@ -76,7 +76,9 @@ export default defineConfig(({ mode }) => {
     define: { __MOCK__: JSON.stringify(useMock) },
 
     server: {
+      host: '127.0.0.1',
       port: 5173,
+      strictPort: true,
       // 换机器后避免 workspace 之外的读取被 403 拦掉。
       fs: { allow: [searchForWorkspaceRoot(process.cwd())] },
       proxy: {

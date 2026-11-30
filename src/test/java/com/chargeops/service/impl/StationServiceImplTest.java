@@ -13,15 +13,25 @@ import com.chargeops.mapper.ChargerMapper;
 import com.chargeops.mapper.ChargingOrderMapper;
 import com.chargeops.mapper.StationMapper;
 import com.chargeops.redis.CacheClient;
+import com.chargeops.redis.RedisData;
+import com.chargeops.redis.RedisJsonUtil;
 import com.chargeops.service.StationService;
+import com.chargeops.vo.StationVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import tools.jackson.core.type.TypeReference;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -153,6 +163,12 @@ class StationServiceImplTest {
     @Autowired
     private CacheClient cacheClient;
 
+    @Autowired
+    private StringRedisTemplate redis;
+
+    @Autowired
+    private RedisJsonUtil redisJson;
+
     /** 本类造出来的 member_id 下界。2e12/3e12/4e12/5e12/8e12 已被别的测试类占用 */
     private static final long TEST_ID_BASE = 6_000_000_000_000L;
 
@@ -217,6 +233,66 @@ class StationServiceImplTest {
 
         assertThat(stationService.getById(station.getId()).getName())
                 .isEqualTo("更新后的站点名称");
+    }
+
+    @Test
+    void stationDetailServesAnExpiredSnapshotThenRefreshesItFromMySql() throws InterruptedException {
+        login();
+        Station station = givenStation();
+        var snapshot = stationService.getById(station.getId());
+        String key = RedisConstant.CACHE_STATION_PREFIX + station.getId();
+        var expired = new RedisData();
+        expired.setData(snapshot);
+        expired.setExpireTime(LocalDateTime.now().minusMinutes(1));
+        redis.opsForValue().set(key, redisJson.toJson(expired), Duration.ofMinutes(5));
+        jdbcTemplate.update("UPDATE station SET name = ? WHERE id = ?", "库中名称", station.getId());
+
+        assertThat(stationService.getById(station.getId()).getName()).isEqualTo(snapshot.getName());
+        long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        boolean refreshed = false;
+        while (!refreshed && System.nanoTime() < timeout) {
+            refreshed = "库中名称".equals(stationService.getById(station.getId()).getName());
+            if (!refreshed) Thread.sleep(20);
+        }
+        assertThat(refreshed).as("重建完成后的站点名称").isTrue();
+        assertThat(redis.getExpire(key)).as("旧数据的存活时间有上限").isPositive();
+    }
+
+    @Test
+    void stationUpdatePreventsAnInFlightColdReadFromRestoringTheOldSnapshot() throws Exception {
+        login();
+        Station station = givenStation();
+        var oldSnapshot = stationService.getById(station.getId());
+        String key = RedisConstant.CACHE_STATION_PREFIX + station.getId();
+        cacheClient.delete(key);
+        var oldReadReady = new CountDownLatch(1);
+        var allowOldReadToFinish = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var oldRead = executor.submit(() -> cacheClient.queryWithLogicalExpire(
+                    RedisConstant.CACHE_STATION_PREFIX, station.getId(), new TypeReference<StationVO>() {},
+                    id -> {
+                        oldReadReady.countDown();
+                        try {
+                            if (!allowOldReadToFinish.await(5, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("等待站点更新超时");
+                            }
+                            return oldSnapshot;
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(e);
+                        }
+                    }, 15L, TimeUnit.MINUTES));
+            try {
+                assertThat(oldReadReady.await(5, TimeUnit.SECONDS)).isTrue();
+                StationUpdateDTO update = new StationUpdateDTO();
+                update.setName("提交后的站点名称");
+                stationService.update(station.getId(), update);
+            } finally {
+                allowOldReadToFinish.countDown();
+            }
+            oldRead.get(5, TimeUnit.SECONDS);
+        }
+        assertThat(stationService.getById(station.getId()).getName()).isEqualTo("提交后的站点名称");
     }
 
     // ==================== 工具方法 ====================

@@ -38,6 +38,9 @@ public class ChargingOrderDetailVO implements Serializable {
 
     private String orderNo;
 
+    private String paymentMode;
+    private boolean simulatedCharging;
+
     private Integer status;
 
     private String statusLabel;
@@ -120,6 +123,8 @@ public class ChargingOrderDetailVO implements Serializable {
         return ChargingOrderDetailVO.builder()
                 .id(order.getId())
                 .orderNo(order.getOrderNo())
+                .paymentMode(order.getPaymentMode())
+                .simulatedCharging(order.isSimulatedCharging())
                 .status(status.getCode())
                 .statusLabel(status.getLabel())
                 .stationId(order.getStationId())

@@ -13,6 +13,7 @@ import com.chargeops.dto.OrderCreateDTO;
 import com.chargeops.dto.OrderEndDTO;
 import com.chargeops.dto.OrderPageQueryDTO;
 import com.chargeops.dto.OrderStartDTO;
+import com.chargeops.payment.PaymentChannels;
 import com.chargeops.entity.Charger;
 import com.chargeops.entity.ChargingOrder;
 import com.chargeops.entity.ChargingOrderEvent;
@@ -75,6 +76,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -147,6 +149,8 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
 
     private final BizNoGenerator bizNoGenerator;
 
+    private final PaymentChannels paymentChannels;
+
     // ---------- 车主端 ----------
 
     @Override
@@ -156,7 +160,8 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         memberService.assertActive(memberId);
         LocalDateTime now = LocalDateTime.now();
 
-        PayMethod payMethod = resolvePayMethod(dto.getPayMethod());
+        PayMethod payMethod = dto.getPayMethod() == null ? PayMethod.BALANCE : PayMethod.of(dto.getPayMethod());
+        String paymentMode = paymentChannels.modeFor(payMethod);
 
         // ① 站点 / 桩 / 枪三层，逐个存在性 + 归属关系 + 可用状态
         Connector connector = assertConnectorUsable(dto);
@@ -172,7 +177,7 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         Long templateId = stationTariffService.resolveTemplateIdAt(dto.getStationId(), now);
 
         // ⑤ 估算要冻多少钱
-        BigDecimal estimate = estimateFreezeAmount(templateId, vehicle);
+        BigDecimal estimate = payMethod == PayMethod.BALANCE ? estimateFreezeAmount(templateId, vehicle) : ZERO;
 
         // ⑥ 建单。status=1 待启动，此刻用户随时可以取消
         ChargingOrder order = ChargingOrder.builder()
@@ -189,6 +194,8 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
                 .discountAmount(ZERO)
                 .refundAmount(ZERO)
                 .payMethod(payMethod.getCode())
+                .paymentMode(paymentMode)
+                .paymentReference(payMethod == PayMethod.BALANCE ? null : UUID.randomUUID().toString().replace("-", ""))
                 .version(0)
                 .build();
         orderMapper.insert(order);
@@ -209,7 +216,9 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
 
         // ⑨ 冻钱。余额不够会抛 BalanceNotEnoughException 并回滚整个事务 ——
         //    订单、枪口占用、权益锁一起撤销
-        walletService.freeze(memberId, order.getId(), estimate);
+        if (estimate.signum() > 0) {
+            walletService.freeze(memberId, order.getId(), estimate);
+        }
 
         // ⑩ 事件
         recordEvent(order.getId(), null, OrderStatus.CREATED, OrderEventType.CREATE,
@@ -283,6 +292,9 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
     @Transactional
     public void pay(Long orderId) {
         ChargingOrder order = loadOwnedOrder(orderId, requireMemberId());
+        if (!PayMethod.isWallet(order.getPayMethod())) {
+            throw new DataConflictException("请通过订单所选的支付渠道付款");
+        }
         // markPaid 同时接受 4 待支付和 6 支付失败（充值后重付）。事件必须记录 CAS 前
         // 读到的真实来源状态，否则 6→5 会在时间轴上伪装成 4→5。
         OrderStatus fromStatus = OrderStatus.of(order.getStatus());
@@ -295,7 +307,7 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         //    uk_txn_order_type 只是最后一道防线
         int rows = orderMapper.markPaidFromStatus(orderId, fromStatus.getCode(), now, now);
         if (rows == 0) {
-            throw new DataConflictException("订单状态已变化，请刷新后重试");
+            throw statusConflict(order, fromStatus, OrderStatus.PAID);
         }
 
         // ② 再动钱：释放本单全部冻结，再扣实付。余额不够会抛
@@ -547,6 +559,16 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
     @Override
     @Transactional
     public void settle(Long orderId) {
+        settle(orderId, EventSource.OPERATOR, currentOperatorId());
+    }
+
+    @Override
+    @Transactional
+    public void settleSimulated(Long orderId) {
+        settle(orderId, EventSource.DEVICE, null);
+    }
+
+    private void settle(Long orderId, EventSource source, Long operatorId) {
         ChargingOrder order = loadOrder(orderId);
         LocalDateTime now = LocalDateTime.now();
 
@@ -609,10 +631,18 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
         connectorMapper.incrementChargeCount(order.getConnectorId());
 
         recordEvent(orderId, OrderStatus.SETTLING, OrderStatus.PENDING_PAY,
-                OrderEventType.SETTLE, EventSource.OPERATOR, currentOperatorId(),
+                OrderEventType.SETTLE, source, operatorId,
                 "分段 " + result.segmentCount() + " 段，应付 " + result.totalAmount()
                         + "，优惠 " + discount + "，实付 " + payAmount,
                 null, now);
+
+        if (!PayMethod.isWallet(order.getPayMethod()) && payAmount.signum() == 0) {
+            if (orderMapper.markPaidFromStatus(orderId, OrderStatus.PENDING_PAY.getCode(), now, now) != 1) {
+                throw new DataConflictException("零金额账单状态已变更");
+            }
+            recordEvent(orderId, OrderStatus.PENDING_PAY, OrderStatus.PAID, OrderEventType.PAY,
+                    source, operatorId, "应付为零，账单已结清", null, now);
+        }
 
         log.info("订单结算完成：orderId={}, segments={}, total={}, discount={}, pay={}",
                 orderId, result.segmentCount(), result.totalAmount(), discount, payAmount);
@@ -622,6 +652,9 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
     @Transactional
     public void refund(Long orderId, BigDecimal amount) {
         ChargingOrder order = loadOrder(orderId);
+        if (!PayMethod.isWallet(order.getPayMethod())) {
+            throw new DataConflictException("该订单使用外部支付渠道，无法退入站内钱包");
+        }
         LocalDateTime now = LocalDateTime.now();
 
         // 退款不能超过实付。状态 CAS 只保证「只退一次」，管不了「退多少」：
@@ -693,16 +726,6 @@ public class ChargingOrderServiceImpl implements ChargingOrderService {
     /** 运维 id。设备上报和定时任务没有操作人，返回 null 而不是硬编一个 0 */
     private Long currentOperatorId() {
         return BaseContext.getCurrentId();
-    }
-
-    private PayMethod resolvePayMethod(Integer code) {
-        PayMethod method = code == null ? PayMethod.BALANCE : PayMethod.of(code);
-        if (!PayMethod.isSupported(method)) {
-            // 明确拒绝，不是静默降级成余额 —— 见 PayMethod 的类注释
-            throw new ParamErrorException(MessageConstant.ORDER_PAY_METHOD_UNSUPPORTED
-                    + "：" + method.getLabel());
-        }
-        return method;
     }
 
     /**

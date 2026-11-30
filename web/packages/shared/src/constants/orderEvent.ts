@@ -56,13 +56,13 @@ interface EventTypeMeta {
  *   我们这些短语是猜的（见 `describeOrderEvent`）。
  */
 const EVENT_META: Record<string, EventTypeMeta> = {
-  [ORDER_EVENT_TYPE.CREATE]: { label: '创建订单', tone: 'info', phrase: '订单已创建，预估金额已冻结' },
+  [ORDER_EVENT_TYPE.CREATE]: { label: '创建订单', tone: 'info', phrase: '订单已创建' },
   [ORDER_EVENT_TYPE.START]: { label: '启动充电', tone: 'primary', phrase: '设备已启动，开始充电' },
   [ORDER_EVENT_TYPE.END]: { label: '结束充电', tone: 'primary', phrase: '充电结束，账单生成中' },
   [ORDER_EVENT_TYPE.SETTLE]: { label: '结算', tone: 'warning', phrase: '账单已生成' },
   [ORDER_EVENT_TYPE.PAY]: { label: '支付', tone: 'success', phrase: '支付成功' },
-  [ORDER_EVENT_TYPE.REFUND]: { label: '退款', tone: 'accent', phrase: '退款已原路返回余额' },
-  [ORDER_EVENT_TYPE.CANCEL]: { label: '取消订单', tone: 'info', phrase: '订单已取消，冻结金额已释放' },
+  [ORDER_EVENT_TYPE.REFUND]: { label: '退款', tone: 'accent', phrase: '退款已完成' },
+  [ORDER_EVENT_TYPE.CANCEL]: { label: '取消订单', tone: 'info', phrase: '订单已取消，充电枪已释放' },
   [ORDER_EVENT_TYPE.ABNORMAL]: { label: '异常', tone: 'danger', phrase: '出现异常，已挂起等待人工处理' },
   [ORDER_EVENT_TYPE.DUPLICATE_DROPPED]: {
     label: '重复上报已忽略',
@@ -137,8 +137,8 @@ export function describeOrderEvent(event: OrderEventLike): DescribedEvent {
   if (eventType === ORDER_EVENT_TYPE.ABNORMAL) {
     if (toStatus === 6) {
       return {
-        title: '余额不足',
-        description: '扣款未成功，冻结金额仍在。充值后可重新支付。',
+        title: '支付失败',
+        description: '本次支付未完成，可在订单详情重新支付。',
         tone: 'danger',
         hasTransition,
       }

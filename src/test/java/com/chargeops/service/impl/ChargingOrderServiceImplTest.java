@@ -1,6 +1,9 @@
 package com.chargeops.service.impl;
 
 import com.chargeops.context.BaseContext;
+import com.chargeops.enumeration.PayMethod;
+import com.chargeops.payment.OrderPayments;
+import com.chargeops.payment.gateway.MerchantGateways.Receipt;
 import com.chargeops.dto.OrderCreateDTO;
 import com.chargeops.dto.OrderEndDTO;
 import com.chargeops.dto.OrderStartDTO;
@@ -81,7 +84,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 分时段切分的正确性由 {@code BillingEngineTest} 穷举，不在这里重复 ——
  * 这里要证的是订单流程有没有把它算出来的钱<b>正确地写进库、正确地动钱包</b>。
  */
-@SpringBootTest
+@SpringBootTest(properties = "chargeops.payments.mode=demo")
 class ChargingOrderServiceImplTest {
 
     @Test
@@ -132,6 +135,9 @@ class ChargingOrderServiceImplTest {
 
     @Autowired
     private ChargingOrderService orderService;
+
+    @Autowired
+    private OrderPayments orderPayments;
 
     @Autowired
     private ChargingOrderMapper orderMapper;
@@ -485,18 +491,111 @@ class ChargingOrderServiceImplTest {
     }
 
     @Test
-    @DisplayName("建单：明确拒绝微信/支付宝，不静默降级成余额扣款")
+    @DisplayName("建单拒绝未知支付渠道")
     void createShouldRejectUnsupportedPayMethod() {
         long memberId = loginAsNewMember();
         givenBalance(memberId, "500.00");
         Connector connector = givenUsableConnector();
 
         OrderCreateDTO dto = createDto(connector, null);
-        dto.setPayMethod(2);
+        dto.setPayMethod(99);
 
-        // ★ 「微信支付」按钮点了之后从余额扣钱，比没有这个按钮严重得多
         assertThatThrownBy(() -> orderService.create(dto))
                 .isInstanceOf(ParamErrorException.class);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {2, 3})
+    void externalPaymentOrdersNeverFreezeOrDebitTheWallet(int channel) {
+        long memberId = loginAsNewMember();
+        givenBalance(memberId, "0.00");
+        OrderCreateDTO dto = createDto(givenUsableConnector(), null);
+        dto.setPayMethod(channel);
+        Long id = orderService.create(dto).getId();
+        assertAmount("0.00", orderMapper.getById(id).getFrozenAmount(), "外部支付免冻钱包");
+        orderService.start(id, startDto("100.0000"));
+        orderService.end(id, endDto("105.0000", 1));
+        orderService.settle(id);
+        assertThatThrownBy(() -> orderService.pay(id)).isInstanceOf(DataConflictException.class);
+        assertThat(statusOf(id)).isEqualTo(OrderStatus.PENDING_PAY);
+        assertThat(orderPayments.checkout(id, "127.0.0.1").mode()).isEqualTo("demo");
+        BaseContext.setCurrentId(memberId + 1);
+        assertThatThrownBy(() -> orderPayments.confirmDemo(id)).isInstanceOf(NotFoundException.class);
+        BaseContext.setCurrentId(memberId);
+        orderPayments.confirmDemo(id);
+        orderPayments.confirmDemo(id);
+        assertThat(orderPayments.checkout(id, "127.0.0.1").mode()).isEqualTo("settled");
+        assertThatThrownBy(() -> orderService.refund(id, bd("0.01"))).isInstanceOf(DataConflictException.class);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM charging_order_event WHERE order_id=? AND event_type='pay'", Integer.class, id)).isOne();
+        assertAmount("0.00", wallet(memberId).getBalance(), "钱包保持原余额");
+    }
+
+    @Test
+    void legacyWalletOrderWithoutPaymentMethodCanBePaidAndRefunded() {
+        long memberId = loginAsNewMember();
+        givenBalance(memberId, "500.00");
+        Long orderId = givenOrder(givenUsableConnector(), null);
+        jdbcTemplate.update("UPDATE charging_order SET pay_method = NULL WHERE id = ?", orderId);
+        orderService.start(orderId, startDto("1000.0000"));
+        orderService.end(orderId, endDto("1010.0000", 1));
+        orderService.settle(orderId);
+
+        orderService.pay(orderId);
+
+        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.PAID);
+        assertThat(wallet(memberId).getBalance()).isEqualByComparingTo("485.00");
+        assertThat(wallet(memberId).getFrozenAmount()).isEqualByComparingTo("0.00");
+
+        BaseContext.setCurrentId(1L);
+        orderService.refund(orderId, bd("15.00"));
+
+        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.REFUNDED);
+        assertThat(wallet(memberId).getBalance()).isEqualByComparingTo("500.00");
+    }
+
+    @Test
+    void legacyWalletOrderWithZeroTotalUsesWalletToReleaseTheFreeze() {
+        long memberId = loginAsNewMember();
+        givenBalance(memberId, "500.00");
+        Long orderId = givenOrder(givenUsableConnector(), null);
+        jdbcTemplate.update("UPDATE charging_order SET pay_method = NULL WHERE id = ?", orderId);
+        orderService.start(orderId, startDto("1000.0000"));
+        orderService.end(orderId, endDto("1000.0001", 1));
+
+        orderService.settle(orderId);
+
+        assertThat(orderMapper.getById(orderId).getPayAmount()).isEqualByComparingTo("0.00");
+        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.PENDING_PAY);
+        assertThat(wallet(memberId).getFrozenAmount()).isPositive();
+
+        orderService.pay(orderId);
+
+        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.PAID);
+        assertThat(wallet(memberId).getBalance()).isEqualByComparingTo("500.00");
+        assertThat(wallet(memberId).getFrozenAmount()).isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void signedProviderReceiptMustMatchAndCanOnlySettleItsLiveOrderOnce() {
+        loginAsNewMember();
+        OrderCreateDTO dto = createDto(givenUsableConnector(), null);
+        dto.setPayMethod(2);
+        Long id = orderService.create(dto).getId();
+        orderService.start(id, startDto("100.0000"));
+        orderService.end(id, endDto("105.0000", 1));
+        orderService.settle(id);
+        ChargingOrder bill = orderMapper.getById(id);
+        Receipt paid = new Receipt(bill.getPaymentReference(), bill.getPayAmount(), "TEST-" + bill.getPaymentReference());
+        assertThatThrownBy(() -> orderPayments.confirmMerchant(PayMethod.WECHAT, paid)).isInstanceOf(DataConflictException.class);
+        jdbcTemplate.update("UPDATE charging_order SET payment_mode='live' WHERE id=?", id);
+        assertThatThrownBy(() -> orderPayments.confirmDemo(id)).isInstanceOf(DataConflictException.class);
+        assertThatThrownBy(() -> orderPayments.confirmMerchant(PayMethod.ALIPAY, paid)).isInstanceOf(DataConflictException.class);
+        Receipt wrongAmount = new Receipt(paid.orderNo(), paid.amount().add(BigDecimal.ONE), paid.transactionId());
+        assertThatThrownBy(() -> orderPayments.confirmMerchant(PayMethod.WECHAT, wrongAmount)).isInstanceOf(DataConflictException.class);
+        orderPayments.confirmMerchant(PayMethod.WECHAT, paid);
+        orderPayments.confirmMerchant(PayMethod.WECHAT, paid);
+        assertThat(orderMapper.getById(id).getTransactionId()).isEqualTo(paid.transactionId());
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM charging_order_event WHERE order_id=? AND event_type='pay' AND source=5", Integer.class, id)).isOne();
     }
 
     @Test

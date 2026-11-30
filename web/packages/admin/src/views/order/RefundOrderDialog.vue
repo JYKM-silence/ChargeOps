@@ -1,28 +1,12 @@
 <script setup lang="ts">
-/**
- * 退款（5 已支付 → 7 已退款）。**这一批里唯一的资金动作。**
- *
- * ★★ 为什么必须传金额，而不是「全额退回」★★
- *   后端注释：全额退款看起来是更安全的默认值，但真实退款不总是全额的
- *   （用户投诉了服务费、平台扣了手续费、部分权益已经用掉）。如果接口只支持全额，
- *   那些情况就只能手工改库 —— **而手工改的地方不会有 `charging_order_event`**。
- *   用「必填的金额」换「所有退款都有留痕」，这个交换是划算的。
- *
- * ★★ 后端**没有**校验「退款 ≤ 实付」★★
- *   它只校验绝对区间 `0.01 ~ 100000.00`。也就是说退超过实付的钱是**能成功的**，
- *   钱就这么出去了。这是本次核对里发现的第二个只能由前端兜住的校验缺口
- *   （第一个是调账金额为 0）。→ 用 `isRefundableAmount(value, payAmount)`。
- *
- * ★★ 为什么用 `DangerConfirm` 并让人手打金额 ★★
- *   后端全项目**没有任何幂等键**。钱一旦出去要追回来很难，
- *   而"点一下确认"只要 0.2 秒 —— 手打一遍金额要 3 秒，这 3 秒就是思考时间。
- */
+/** 已收款的余额订单可按实付金额上限退款。 */
 import { computed, ref } from 'vue'
 import {
   formatMoney,
   invalidateOptionsByTag,
   isPartialAmountInput,
   isRefundableAmount,
+  isWalletPayment,
   withActionLock,
 } from '@chargeops/shared'
 import type { AdminOrderVO } from '@chargeops/shared'
@@ -42,7 +26,7 @@ const amount = ref('')
  *   刻意不从父组件再传一个 `ceiling` 进来 —— 两个 prop 描述同一个数字，
  *   迟早会有一个忘了跟着更新，而这里差了就是多退钱。
  */
-const paid = computed(() => props.order.payAmount ?? '0')
+const paid = computed(() => props.order.payAmount ?? props.order.totalAmount ?? '0')
 
 const { pending: submitting, run } = useSubmitLock({ throttleMs: 600 })
 
@@ -52,7 +36,7 @@ const amountInvalid = computed(
 )
 
 const canSubmit = computed(
-  () => amount.value !== '' && !amountInvalid.value && !submitting.value,
+  () => isWalletPayment(props.order.payMethod) && amount.value !== '' && !amountInvalid.value && !submitting.value,
 )
 
 /** 溢出的原因分两种，给的引导完全不同 —— 不要合成一句「金额不合法」。 */
@@ -63,7 +47,7 @@ const invalidReason = computed(() => {
   if (n < 0.01) return '退款金额必须大于 0。'
   if (n > 100000) return '退款金额超出 10 万元上限，请确认是否多打了几个 0。'
   if (n > Number(paid.value)) {
-    return `退款金额不能超过实付金额 ¥${formatMoney(paid.value)}。服务器没有这条校验，所以由这里拦住。`
+    return `退款金额不能超过实付金额 ¥${formatMoney(paid.value)}。`
   }
   return ''
 })
@@ -82,13 +66,7 @@ async function onConfirm(): Promise<void> {
 
   const value = amount.value
 
-  // 两层锁，管的不是同一件事，缺一不可：
-  //   · `run`（SubmitLock）—— 按钮级：这次提交的往返期间不重发
-  //   · `withActionLock` —— 业务级：**弹窗关掉再打开**也拦得住
-  //     （SubmitLock 拦不住这种，因为那是新的一次提交流程，
-  //      而 actionLocks 是模块级共享的，人重开弹窗它还在冷却期内）
-  // 后端**没有幂等键**，key 里带上金额是因为「先退 10 元、之后再退 20 元」
-  // 是两个不同的动作，不该被互斥。
+  // 订单与金额共同标记本次退款，弹窗关闭再打开也可挡住重复提交。
   const outcome = await run(() =>
     withActionLock(
       `refund:${props.order.id}:${value}`,
@@ -112,7 +90,7 @@ async function onConfirm(): Promise<void> {
     action-name="退款"
     confirm-text="确认退款"
     :loading="submitting"
-    :description="`这笔操作会把钱退回车主钱包。服务器不校验退款金额是否超过实付，所以请核对后再提交。`"
+    description="本单使用余额支付。确认后，退款金额会退回车主钱包。"
     :consequences="[
       `退款金额不能超过实付 ¥${formatMoney(paid)}`,
       '退款成功后订单进入「已退款」，不可撤销',

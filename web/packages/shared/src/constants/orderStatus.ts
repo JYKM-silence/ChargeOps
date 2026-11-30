@@ -64,7 +64,7 @@ export const ORDER_STATUS_LIST: readonly OrderStatusMeta[] = [
     code: 1,
     label: '待启动',
     tone: 'info',
-    hint: '已冻结预估金额，等待设备启动。可以取消。',
+    hint: '充电枪已占用，等待设备启动。',
   },
   {
     code: 2,
@@ -96,20 +96,20 @@ export const ORDER_STATUS_LIST: readonly OrderStatusMeta[] = [
     code: 6,
     label: '支付失败',
     tone: 'danger',
-    hint: '扣款未成功，冻结的金额仍在。充值后可以重新支付。',
+    hint: '本次支付未完成，可以重新支付。',
   },
   {
     code: 7,
     label: '已退款',
     tone: 'accent',
-    hint: '终态。退款金额已回到车主余额。',
+    hint: '退款处理已完成。',
   },
   {
     code: 8,
     label: '已取消',
     tone: 'info',
     dashed: true,
-    hint: '终态。取消前已释放冻结的金额。',
+    hint: '订单已关闭，充电枪已释放。',
   },
   {
     code: 9,

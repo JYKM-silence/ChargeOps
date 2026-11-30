@@ -208,6 +208,17 @@ export const PAY_METHOD = createDict([
   { code: 3, label: '支付宝', tone: 'primary' },
 ])
 
+/** 历史订单可能没有渠道字段，旧支付流程使用余额。 */
+export function isWalletPayment(method: number | null | undefined): boolean {
+  return method == null || method === 1
+}
+
+export function orderPaymentLabel(method: number | null, mode: string | null): string {
+  if (isWalletPayment(method)) return '余额支付'
+  const name = method === 2 ? '微信支付' : PAY_METHOD.label(method)
+  return mode === 'demo' ? `${name}（模拟支付）` : name
+}
+
 /** 停止原因。`StopReason`。 */
 export const STOP_REASON = createDict([
   { code: 1, label: '用户主动', tone: 'info' },

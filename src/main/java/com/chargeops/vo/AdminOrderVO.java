@@ -60,6 +60,10 @@ public class AdminOrderVO implements Serializable {
 
     private String orderNo;
 
+    private String paymentMode;
+    private boolean simulatedCharging;
+    private Integer payMethod;
+
     private Integer status;
 
     private String statusLabel;
@@ -133,6 +137,9 @@ public class AdminOrderVO implements Serializable {
         return AdminOrderVO.builder()
                 .id(order.getId())
                 .orderNo(order.getOrderNo())
+                .paymentMode(order.getPaymentMode())
+                .simulatedCharging(order.isSimulatedCharging())
+                .payMethod(order.getPayMethod())
                 .status(status.getCode())
                 .statusLabel(status.getLabel())
                 .memberId(order.getMemberId())

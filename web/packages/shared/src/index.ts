@@ -193,6 +193,8 @@ export {
   WALLET_TXN_TYPE,
   isBalanceAffecting,
   isConnectorAvailable,
+  isWalletPayment,
+  orderPaymentLabel,
 } from './constants/dicts'
 
 // ── 领域规则 ───────────────────────────────────────────────────────────────

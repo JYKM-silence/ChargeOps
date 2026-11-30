@@ -10,13 +10,14 @@
  *          数出来的**精确值**，不是估算。传 `pageSize=1` 是因为工作台一条记录
  *          都不需要，传 100 会把 100 行白白搬到浏览器再丢掉。
  *
- *     2. **营收 / 电量 / 状态分布**
+ *     2. **已支付金额与电量**
  *        → 后端没有聚合接口，只能把订单列表翻回来在客户端自己加。
  *          翻的页数有上限（`DASHBOARD_SAMPLE_LIMIT = 500` 单），
  *          所以它们是**有偏样本**（偏「最新的 500 单」，且只覆盖近 7 天）。
  *          → 调用方**必须**把口径显示给用户（见 `OrderSample` 的四个字段），
  *            **不要**渲染成「总营收 ¥12,345.67」这种没有口径的表述：
  *            一个看起来精确的假数字比不做更糟，因为它会被人拿去对账。
+ *        订单状态分布仅在单页覆盖全部订单时取自样本，其余情况逐状态查询总数。
  */
 
 import {
@@ -97,7 +98,7 @@ export interface OrderSample {
    */
   totalInRange: number
   /**
-   * 是否**已经拿到近 7 天的全部订单**（没触上限、也没有分页失败）。
+   * 是否覆盖全量：分页成功、未截断，去重后的记录数和首页总数一致。
    * 为 true 时样本其实就是全量 —— UI 值得把这句话说出来，
    * 因为「样本 137 单」和「样本 137 单，已是全量」在读的人眼里不是一回事。
    */
@@ -124,7 +125,7 @@ export interface OrderSample {
  *   翻页时挂了一页，不应该让已经拿到的几页作废。少算几单，
  *   比整页报错更接近真相 —— 而口径说明里已经写了「仅供参考」。
  */
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   limit: number,
   items: readonly T[],
   task: (item: T) => Promise<R>,
@@ -166,8 +167,7 @@ function timeValue(input: string | null | undefined): number {
  *   没有索引能把排序和这个条件一起吃掉。而工作台是首屏，它慢等于整个后台慢。
  *   区间由 shared 的 `defaultOrderRange()` 生成（近 7 天，含端点）。
  */
-export async function fetchOrderSample(): Promise<OrderSample> {
-  const { begin, end } = defaultOrderRange()
+export async function fetchOrderSample({ begin, end } = defaultOrderRange()): Promise<OrderSample> {
   const range = { createTimeFrom: begin, createTimeTo: end }
 
   // 第一页单独发：它的 `total` 决定了要不要继续翻，而且这个 total 本身就是
@@ -223,7 +223,7 @@ export async function fetchOrderSample(): Promise<OrderSample> {
   return {
     rows,
     totalInRange,
-    complete: failedPages === 0 && !truncated,
+    complete: failedPages === 0 && !truncated && rows.length === totalInRange,
     truncated,
     failedPages,
   }
@@ -244,7 +244,7 @@ export interface OrderStatusCount {
 
 /** 由样本推算出来的那几个数字。 */
 export interface OrderStats {
-  /** 样本内「已支付」订单的实付金额合计。**字符串**（2 位小数），不是 number。 */
+  /** 样本内已支付的钱包和商户订单金额合计，保留 2 位小数。 */
   paidAmount: string
   /** 样本内的充电量合计（4 位小数，展示时再取 2 位）。 */
   energyKwh: string
@@ -268,7 +268,7 @@ const ENERGY_SCALE = 4
  *   前端浮点求和在分位上会出现偏差，于是「分段加起来 ≠ 总额」看起来像后端 bug，
  *   实际是前端算错 —— 排查方向会完全跑偏。所以一律走 `sumDecimal`（内部 BigInt）。
  *
- * ★ 营收口径只取 `5 已支付`，理由都在取舍上：
+ * ★ 已支付金额取 `5 已支付` 的钱包和商户订单。模拟支付没有实际扣款。
  *   · `4 待支付` / `6 支付失败` 的钱**还没收到**，算进去是虚增；
  *   · `7 已退款` 的钱已经回到车主余额，但**列表接口没有 `refundAmount`**
  *     （只有订单详情里才有），所以无法从列表里扣减，只能整单排除。
@@ -279,7 +279,7 @@ const ENERGY_SCALE = 4
  */
 export function aggregateSample(rows: readonly AdminOrderVO[]): OrderStats {
   const paidAmounts = rows
-    .filter((order) => order.status === ORDER_STATUS.PAID)
+    .filter((order) => order.status === ORDER_STATUS.PAID && order.paymentMode !== 'demo')
     .map((order) => order.payAmount)
 
   const counter = new Map<number, number>()

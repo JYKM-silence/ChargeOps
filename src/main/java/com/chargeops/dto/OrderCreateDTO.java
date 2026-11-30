@@ -48,11 +48,6 @@ public class OrderCreateDTO implements Serializable {
     @Schema(description = "车辆 id，可空（扫码即充）")
     private Long vehicleId;
 
-    /**
-     * 传 {@code 2 微信} 或 {@code 3 支付宝} 会被明确拒绝，
-     * 不是静默降级成余额。一个「微信支付」按钮点了之后从余额扣钱，
-     * 是比没有这个按钮严重得多的错误。
-     */
-    @Schema(description = "支付方式：1余额（默认，唯一可用）", example = "1")
+    @Schema(description = "支付方式：1 余额（默认）、2 微信、3 支付宝。可用渠道由 charging-options 返回。", example = "1")
     private Integer payMethod;
 }

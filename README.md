@@ -31,6 +31,7 @@ ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车�
 | 两人同时抢一把枪 | 用 MySQL 条件更新抢占枪口并推进订单状态，抢占失败回滚建单。支付先校验车主对订单的归属，再从待支付或支付失败状态进入已支付，重复请求无法再次扣款。[订单服务](src/main/java/com/chargeops/service/impl/ChargingOrderServiceImpl.java) |
 | 钱包冻结与结算 | 建单冻结预估金额，结算生成分段账单，支付在同一事务内解冻、扣款并写流水。退款金额以实付为上限。[代码导读](docs/核心代码导读.md) |
 | 电表异常挂账 | 保留原始读数和异常原因。运营人员核对后可免收费关单，状态变更、资金解冻和操作记录在同一事务提交。[订单 API 演示](docs/投递验收.md#订单演示) |
+| 站点详情缓存 | 逻辑过期后先返回旧快照，由持锁线程异步刷新。站点变更提交后撤销快照和重建锁。[缓存设计](docs/设计决策.md#30-站点详情用-cache-aside写路径只在数据库提交后删缓存) |
 
 ## AI 运维助手
 
@@ -47,11 +48,10 @@ ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车�
 ```bash
 cd web
 pnpm install --frozen-lockfile
-pnpm dev:admin:mock
-# 另一个终端在 web 目录运行 pnpm dev:h5:mock
+pnpm dev:mock
 ```
 
-管理端默认 http://localhost:5173，车主端默认 http://localhost:5174。演示账号为管理端 `admin`、车主端 `13900000001`，密码均为 `123456`。
+[管理端 5173](http://127.0.0.1:5173/) 和 [车主端 5174](http://127.0.0.1:5174/) 会同时启动。Mock 演示账号为管理端 `admin`、车主端 `13800138000`，密码均为 `123456`。
 
 ### 启动真实业务后端
 
@@ -78,12 +78,12 @@ mvn spring-boot:run
 
 </details>
 
-Flyway 初始化开发库。打开 [Swagger UI](http://localhost:8081/swagger-ui.html) 查看接口，或在 `web` 目录用 `pnpm dev:admin` 和 `pnpm dev:h5` 启动连接真实后端的前端。AI 演示另需 pgvector 和本地 Ollama。
+Flyway 初始化开发库后，可打开 [Swagger UI](http://localhost:8081/swagger-ui.html) 查看接口。另开一个终端，在 `web` 目录运行 `pnpm dev`，同时启动连接真实后端的管理端和车主端。开发库的车主演示账号为 `13900000001`，管理端仍为 `admin`，密码均为 `123456`。AI 演示另需 pgvector 和本地 Ollama。
 
 ## 测试与项目边界
 
 - GitHub Actions 在 MySQL 8.4 和 Redis 7.4 上运行 Maven 测试，并检查前端类型和生产构建。[CI 结果](https://github.com/JYKM-silence/ChargeOps/actions/workflows/ci.yml)
 - 本地集成测试默认使用专用 MySQL 库 chargeops_test 和 Redis 15 号库，由 Flyway 初始化表结构。[测试与演示](docs/投递验收.md)
-- 设备启停和电表读数由管理端模拟上报，支付使用演示钱包，分时电量按恒功率假设分摊。AI 检索评估报告文档召回效果。
+- 开发环境下车主可自行启停模拟充电，并选择钱包、微信模拟支付或支付宝模拟支付。商户模式使用第三方收银台和签名通知。[车主操作与商户接入](docs/车主充电与支付.md)
 
 [工程结构](docs/工程结构.md) · [设计决策](docs/设计决策.md) · [变更记录](docs/变更记录.md) · [前端开发](web/README.md) · [MIT License](LICENSE)

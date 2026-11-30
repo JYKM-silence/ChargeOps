@@ -113,7 +113,7 @@ function timeText(row: WalletTransactionVO): string {
         <van-list
           v-model:loading="loading"
           :finished="finished"
-          :error="error"
+          v-model:error="error"
           finished-text="没有更多了"
           error-text="加载失败，点击重试"
           @load="loadMore"

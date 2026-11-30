@@ -79,7 +79,7 @@ public class StationServiceImpl implements StationService {
 
         // 新 id 通常不会有缓存，但有人可能提前查询过自增 id 并命中空值缓存；
         // 提交后删掉它，避免创建成功后短时间内仍被当成不存在。
-        cacheClient.deleteAfterCommit(RedisConstant.CACHE_STATION_PREFIX + station.getId());
+        cacheClient.invalidateLogicalAfterCommit(RedisConstant.CACHE_STATION_PREFIX + station.getId());
 
         log.info("新增充电站成功：id={}, code={}", station.getId(), station.getCode());
         return station.getId();
@@ -115,7 +115,7 @@ public class StationServiceImpl implements StationService {
         // 不预检「这一行是否存在」：id 不存在时影响行数为 0 且不报错，
         // 而「改一个不存在的站点」和「改一个没改到任何字段的站点」本该表现一致。
         stationMapper.update(station);
-        cacheClient.deleteAfterCommit(RedisConstant.CACHE_STATION_PREFIX + id);
+        cacheClient.invalidateLogicalAfterCommit(RedisConstant.CACHE_STATION_PREFIX + id);
 
         log.info("修改充电站：id={}", id);
     }
@@ -126,13 +126,13 @@ public class StationServiceImpl implements StationService {
         requireStation(id);
         assertDeletable(id);
         stationMapper.deleteById(id);
-        cacheClient.deleteAfterCommit(RedisConstant.CACHE_STATION_PREFIX + id);
+        cacheClient.invalidateLogicalAfterCommit(RedisConstant.CACHE_STATION_PREFIX + id);
         log.info("删除充电站：id={}", id);
     }
 
     @Override
     public StationVO getById(Long id) {
-        StationVO station = cacheClient.queryWithPassThrough(
+        StationVO station = cacheClient.queryWithLogicalExpire(
                 RedisConstant.CACHE_STATION_PREFIX,
                 id,
                 new TypeReference<StationVO>() {},

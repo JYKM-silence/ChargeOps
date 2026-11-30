@@ -113,6 +113,10 @@ pagehelper:
     pageSize: pageSize
 
 chargeops:
+  charging:
+    simulated-device: ${CHARGE_OPS_SIMULATED_DEVICE:false}
+  payments:
+    mode: ${CHARGE_OPS_PAYMENTS_MODE:disabled}
   login-rate-limit:
     # IP 维度限制所有通过 DTO 校验的登录请求，抵御单一来源的高频请求。
     enabled: true

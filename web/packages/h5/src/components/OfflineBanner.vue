@@ -47,11 +47,8 @@ const dismissed = ref(false)
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
-  /* ★ 用紫色系而不是红/黄：这两个色在我们的体系里是「错误 / 警告」，
-     而「正在用 mock」既不是错误也不是警告，它是一个**模式**。
-     用警告色会让人以为系统出了问题。 */
-  background: var(--co-accent-weak);
-  color: var(--co-accent-strong);
+  background: #eaf2ff;
+  color: #355578;
   font-size: 12px;
   line-height: 1.5;
 }
@@ -61,18 +58,7 @@ const dismissed = ref(false)
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--co-accent);
-  animation: co-pulse 2s ease-in-out infinite;
-}
-
-@keyframes co-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
+  background: var(--co-primary);
 }
 
 .text {
@@ -88,7 +74,6 @@ const dismissed = ref(false)
 
 .text i {
   font-style: normal;
-  opacity: 0.78;
 }
 
 .close {
@@ -103,9 +88,4 @@ const dismissed = ref(false)
   cursor: pointer;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .dot {
-    animation: none;
-  }
-}
 </style>
