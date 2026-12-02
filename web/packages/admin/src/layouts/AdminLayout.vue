@@ -33,7 +33,10 @@ interface MenuGroup {
 const MENU: MenuGroup[] = [
   {
     title: '',
-    items: [{ path: '/dashboard', title: '工作台', icon: 'dashboard' }],
+    items: [
+      { path: '/dashboard', title: '工作台', icon: 'dashboard' },
+      { path: '/analytics', title: 'AI 经营问数', icon: 'search' },
+    ],
   },
   {
     title: '设备',
