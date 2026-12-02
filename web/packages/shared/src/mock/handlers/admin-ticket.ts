@@ -5,6 +5,7 @@ import type { MaintenanceTicketVO } from '../../types/admin'
 import { tsRequired } from '../db'
 import { checkPageParams, envelope, fail, guardStaff, numParam, ok, pageParams, paginate } from './core'
 import type { MockContext } from './core'
+import { adminAssistantHandlers } from './admin-assistant'
 
 const BASE = '/api/admin/maintenance-ticket'
 
@@ -41,10 +42,11 @@ export function adminTicketHandlers(ctx: MockContext): RequestHandler[] {
         if (invalid) return invalid
         const { pageNum, pageSize } = pageParams(query)
         const filters = ['stationId', 'chargerId', 'status', 'source'] as const
-        const rows = [...tickets.values()].filter(row => filters.every(key => {
+        const ticketNo = query.get('ticketNo')?.trim()
+        const rows = [...tickets.values()].filter(row => (!ticketNo || row.ticketNo === ticketNo) && filters.every(key => {
           const value = numParam(query, key)
           return value === undefined || row[key] === value
-        }))
+        })).sort((left, right) => right.id - left.id)
         return ok(paginate(rows, pageNum, pageSize))
       }),
     ),
@@ -64,5 +66,6 @@ export function adminTicketHandlers(ctx: MockContext): RequestHandler[] {
         return ok()
       }),
     ),
+    ...adminAssistantHandlers(ctx, tickets),
   ]
 }

@@ -3,6 +3,7 @@ package com.chargeops.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -43,4 +44,10 @@ public class MaintenanceTicketPageQueryDTO implements Serializable {
     /** {@code 1人工 2AI助手}。用来把 AI 建的工单单独捞出来看 */
     @Schema(description = "来源", example = "2")
     private Integer source;
+
+    @Size(max = 32, message = "工单号最多 32 字")
+    private String ticketNo;
+
+    @Size(max = 32, message = "故障码最多 32 字")
+    private String alarmCode;
 }

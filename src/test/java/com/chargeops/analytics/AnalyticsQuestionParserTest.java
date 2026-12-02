@@ -1,22 +1,20 @@
 package com.chargeops.analytics;
 
+import com.chargeops.assistant.DeepSeekClient;
 import com.chargeops.exception.AiUnavailableException;
 import com.chargeops.mapper.StationMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.ollama.api.OllamaChatOptions;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import tools.jackson.databind.json.JsonMapper;
+import org.springframework.ai.deepseek.DeepSeekChatOptions;
+import org.springframework.ai.deepseek.api.ResponseFormat;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.function.Function;
 
 import static com.chargeops.analytics.AnalyticsQuery.GroupBy.DAY;
 import static com.chargeops.analytics.AnalyticsQuery.GroupBy.TOTAL;
@@ -27,6 +25,7 @@ import static com.chargeops.analytics.AnalyticsQuery.PaymentScope.DEMO;
 import static com.chargeops.analytics.AnalyticsQuery.PaymentScope.REAL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -40,14 +39,12 @@ class AnalyticsQuestionParserTest {
         String question = "本月每天充电量和订单量 {原文}";
         var parser = parser(prompt -> {
             assertThat(prompt.getUserMessage().getText()).isEqualTo(question);
-            assertThat((OllamaChatOptions) prompt.getOptions()).satisfies(options -> {
+            assertThat((DeepSeekChatOptions) prompt.getOptions()).satisfies(options -> {
                 assertThat(options.getToolCallbacks()).isNullOrEmpty();
-                var schema = JsonMapper.builder().build().readTree(options.getOutputSchema());
-                assertThat(schema.get("required")).extracting(node -> node.asString())
-                        .containsExactly("status");
-                assertThat(options.getOutputSchema()).contains("ORDER_COUNT", "THIS_MONTH");
+                assertThat(options.getResponseFormat().getType()).isEqualTo(ResponseFormat.Type.JSON_OBJECT);
             });
-            return response("""
+            assertThat(prompt.getSystemMessage().getText()).contains("ORDER_COUNT", "THIS_MONTH");
+            return new AssistantMessage("""
                     {"status":"QUERY","metrics":["ENERGY_KWH","ORDER_COUNT"],"groupBy":"DAY","period":"THIS_MONTH"}
                     """);
         });
@@ -160,33 +157,18 @@ class AnalyticsQuestionParserTest {
         assertThatThrownBy(() -> parser("""
                 {"status":"QUERY","metrics":["CUSTOMER_PHONE"]}
                 """).parse("订单量", REAL)).isInstanceOf(AiUnavailableException.class);
-        assertThatThrownBy(() -> parser((ChatModel) null).parse("订单量", REAL))
+        var disabled = new DeepSeekClient("", "https://api.deepseek.com", "deepseek-flash", java.time.Duration.ofSeconds(1));
+        assertThatThrownBy(() -> new AnalyticsQuestionParser(disabled, stations, clock).parse("订单量", REAL))
                 .isInstanceOf(AiUnavailableException.class);
     }
 
     private AnalyticsQuestionParser parser(String output) {
-        return parser(prompt -> response(output));
+        return parser(prompt -> new AssistantMessage(output));
     }
 
-    private AnalyticsQuestionParser parser(ChatModel model) {
-        var beans = new StaticListableBeanFactory();
-        if (model != null) {
-            beans.addBean("ollama", new ChatModel() {
-                @Override
-                public ChatResponse call(Prompt prompt) {
-                    return model.call(prompt);
-                }
-
-                @Override
-                public OllamaChatOptions getOptions() {
-                    return OllamaChatOptions.builder().model("qwen3:8b").build();
-                }
-            });
-        }
-        return new AnalyticsQuestionParser(beans.getBeanProvider(ChatModel.class), stations, clock);
-    }
-
-    private static ChatResponse response(String content) {
-        return new ChatResponse(List.of(new Generation(new AssistantMessage(content))));
+    private AnalyticsQuestionParser parser(Function<Prompt, AssistantMessage> reply) {
+        var model = mock(DeepSeekClient.class);
+        when(model.call(any(Prompt.class))).thenAnswer(call -> reply.apply(call.getArgument(0)));
+        return new AnalyticsQuestionParser(model, stations, clock);
     }
 }

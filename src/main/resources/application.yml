@@ -40,30 +40,6 @@ spring:
         size: 4
       thread-name-prefix: chargeops-sched-
 
-  # Ollama 使用 Boot 管理的 RestClient。微信支付使用独立的 HTTP 客户端。
-  http:
-    clients:
-      connect-timeout: 5s
-      read-timeout: ${CHARGE_OPS_OLLAMA_READ_TIMEOUT:30s}
-
-  ai:
-    model:
-      chat: ${CHARGE_OPS_AI_CHAT_PROVIDER:ollama}
-      embedding: none
-
-    # Spring AI 2.0 将 max-attempts 传给 maxRetries。0 表示只发起一次请求。
-    retry:
-      max-attempts: 0
-
-    ollama:
-      base-url: ${CHARGE_OPS_OLLAMA_URL:http://localhost:11434}
-      init:
-        pull-model-strategy: never
-      chat:
-        model: ${CHARGE_OPS_OLLAMA_CHAT_MODEL:qwen3:8b}
-        think: false
-        temperature: 0.0
-
 mybatis:
   # XML 在 resources/mapper 下，和 Mapper 接口的包路径不一致，所以必须在这里声明位置
   mapper-locations: classpath:mapper/*.xml
@@ -95,6 +71,13 @@ pagehelper:
     pageSize: pageSize
 
 chargeops:
+  assistant:
+    deepseek:
+      api-key: ${DEEPSEEK_API_KEY:}
+      base-url: ${CHARGE_OPS_DEEPSEEK_BASE_URL:https://api.deepseek.com}
+      model: ${CHARGE_OPS_DEEPSEEK_MODEL:deepseek-flash}
+      read-timeout: ${CHARGE_OPS_DEEPSEEK_READ_TIMEOUT:8s}
+
   charging:
     simulated-device: ${CHARGE_OPS_SIMULATED_DEVICE:false}
   payments:

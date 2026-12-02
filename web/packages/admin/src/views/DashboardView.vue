@@ -14,7 +14,6 @@ import type { IconName } from '@/components/icons'
 import EmptyState from '@/components/EmptyState.vue'
 import OrderStatusTag from '@/components/OrderStatusTag.vue'
 import MoneyText from '@/components/MoneyText.vue'
-import AnalyticsAsk from './analytics/AnalyticsAsk.vue'
 import AnalyticsDetails from './analytics/AnalyticsDetails.vue'
 import { formatMetric, METRICS, PAYMENT_SCOPE_LABELS, type AnalyticsDetailTarget } from './analytics/presentation'
 
@@ -143,7 +142,11 @@ function openOrder(row: AdminOrderVO): void {
       </div>
     </section>
 
-    <AnalyticsAsk @open-details="detailTarget = $event" />
+    <RouterLink class="assistant-link" to="/assistant">
+      <span class="assistant-link-icon"><CoIcon name="search" :size="21" /></span>
+      <span><strong>AI 管理助手</strong><small>查询经营数据、诊断设备和跟进工单</small></span>
+      <CoIcon name="chevron-right" :size="18" class="assistant-link-arrow" />
+    </RouterLink>
     <AnalyticsDetails :target="detailTarget" @close="detailTarget = null" />
 
     <section class="resources" aria-label="运营资源总数">
@@ -212,6 +215,31 @@ function openOrder(row: AdminOrderVO): void {
 </template>
 
 <style scoped>
+.assistant-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--co-border);
+  border-radius: 12px;
+  background: var(--co-bg-card);
+  color: var(--co-text-1);
+  text-decoration: none;
+}
+.assistant-link:hover { border-color: var(--co-primary); }
+.assistant-link-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--co-primary-weak);
+  color: var(--co-primary-strong);
+}
+.assistant-link strong, .assistant-link small { display: block; }
+.assistant-link small { margin-top: 4px; color: var(--co-text-2); }
+.assistant-link-arrow { margin-inline-start: auto; color: var(--co-primary-strong); }
 .dashboard {
   container-type: inline-size;
   display: grid;

@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/JYKM-silence/ChargeOps/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JYKM-silence/ChargeOps/actions/workflows/ci.yml) [![Java 21](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/21/) [![MIT License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车主端 H5。车主可以下单、查看分时账单并用钱包余额支付，运营人员可以管理站点、设备、电价和工单，并在工作台查询充电经营数据。
+ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车主端 H5。车主可以下单、查看分时账单并支付，运营人员可以管理站点、设备与电价，并在 AI 管理助手里查询经营数据、诊断设备和跟进工单。
 
-[界面速览](#界面速览) · [快速启动](#快速启动) · [订单 API 演示](docs/投递验收.md#订单演示) · [充电经营问数](#充电经营问数)
+[界面速览](#界面速览) · [快速启动](#快速启动) · [订单 API 演示](docs/投递验收.md#订单演示) · [AI 管理助手](#ai-管理助手)
 
 ## 界面速览
 
@@ -24,21 +24,26 @@ ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车�
 | 电表异常挂账 | 保留原始读数和异常原因。运营人员核对后可免收费关单，状态变更、资金解冻和操作记录在同一事务提交。[订单 API 演示](docs/投递验收.md#订单演示) |
 | 站点详情缓存 | 逻辑过期后先返回旧快照，由持锁线程异步刷新。站点变更提交后撤销快照和重建锁。[缓存设计](docs/设计决策.md#30-站点详情用-cache-aside写路径只在数据库提交后删缓存) |
 
-## 充电经营问数
+## AI 管理助手
 
-在管理端侧栏打开 **AI 经营问数**，例如输入「近 7 天各站实收金额，从高到低」或「本月每天充电量和订单量」。可以按站点、日期分组，筛选支付方式和口径，点击指标查看对应的订单明细。
+在管理端侧栏打开 **AI 管理助手**，可以在同一段对话中提问和追问。
 
-Spring AI 调用 Ollama 将问题解析为结构化查询。后端校验指标、日期、站点及支付条件后，用预定义的 MyBatis SQL 对符合条件的 MySQL 订单做全量聚合。可查询订单量、充电量、实收金额和退款金额，分别按建单、充电结束、收款和退款的日期统计。日期采用中国标准时间。旧订单按数据库已记录的业务时间归属。
+- **经营问数**　问「本月每天充电量和订单量」。报表展示北京时间、支付口径和分组，点击数值核对订单。
+- **设备运维**　问「现在有哪些离线充电桩，1 号桩最近有哪些告警」。回复可附心跳、枪状态和故障码说明。
+- **运维工单**　问「有哪些待处理工单」，再追问「给 1 号桩起草一份巡检工单」。核对草稿并点击确认后，工单进入台账。
 
-工作台概览和运维工单可随业务后端运行。使用自然语言查询时，安装 Ollama 并准备配置的聊天模型。
+Spring AI 将可用的业务工具交给 DeepSeek。Java 校验模型给出的参数，MyBatis 计算统计值并查询相应设备和工单。订单量、充电量、实收和退款分别按下单、结束、支付和退款日期统计。模型接收问题、近期对话及工具返回的汇总或运维摘要。
 
-```bash
-ollama pull qwen3:8b
+在启动后端的终端设置 `DEEPSEEK_API_KEY`，默认调用 `deepseek-flash`。PowerShell 中可隐藏输入内容。
+
+```powershell
+$env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'DeepSeek API Key' -AsSecureString)).Password
+mvn spring-boot:run
 ```
 
-模型地址和名称可通过 `CHARGE_OPS_OLLAMA_URL` 和 `CHARGE_OPS_OLLAMA_CHAT_MODEL` 指定。未部署 Ollama 的环境可用 `CHARGE_OPS_AI_CHAT_PROVIDER=none` 关闭模型调用。管理端 Mock 提供演示数据，可直接体验问数和指标明细。
+没有配置密钥时，助手显示待配置状态。工作台统计、设备和工单页面仍可打开。管理端 Mock 可用演示数据体验完整交互。 [DeepSeek API 控制台](https://platform.deepseek.com/api_keys) · [接入与工单流程](docs/AI运维助手.md)
 
-用本地模型运行标注评估，查看问题解析和澄清的准确率。MySQL 集成测试单独验证聚合金额与订单明细。
+配置密钥后，可以运行问题标注评估。评估只使用虚构站点。MySQL 集成测试独立核对统计值和订单明细。
 
 ```bash
 mvn test "-Dtest=AnalyticsQuestionLiveEvalTest" "-Danalytics.eval=true"

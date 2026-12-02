@@ -83,9 +83,6 @@ spring:
           min-idle: 2
           max-wait: 3000ms
 
-  # 这里没有 ai 块：模型跑在本机 Ollama 上，没有密钥要配。
-  # 端口和模型名在 application.yml，要换机器或换模型设 CHARGE_OPS_OLLAMA_* 环境变量即可。
-
 # dev 专属，所以这里可以出现任何生产不能有的东西（判断标准只有一个：它在生产环境也成立吗）
 management:
   endpoint:

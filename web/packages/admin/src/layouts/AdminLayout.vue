@@ -35,7 +35,7 @@ const MENU: MenuGroup[] = [
     title: '',
     items: [
       { path: '/dashboard', title: '工作台', icon: 'dashboard' },
-      { path: '/analytics', title: 'AI 经营问数', icon: 'search' },
+      { path: '/assistant', title: 'AI 管理助手', icon: 'search' },
     ],
   },
   {
