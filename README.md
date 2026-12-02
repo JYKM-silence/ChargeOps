@@ -2,9 +2,47 @@
 
 [![CI](https://github.com/JYKM-silence/ChargeOps/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JYKM-silence/ChargeOps/actions/workflows/ci.yml) [![Java 21](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/21/) [![MIT License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车主端 H5。车主可以下单、查看分时账单并支付，运营人员可以管理站点、设备与电价，并在 AI 管理助手里查询经营数据、诊断设备和跟进工单。
+ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车主端 H5，覆盖下单、分时计费与钱包结算。运营人员通过 **Spring AI + DeepSeek 管理助手** 查询经营数据、查看设备告警，并在同一段对话里起草巡检工单。
 
-[界面速览](#界面速览) · [快速启动](#快速启动) · [订单 API 演示](docs/投递验收.md#订单演示) · [AI 管理助手](#ai-管理助手)
+[AI 管理助手](#ai-管理助手) · [后端设计](#后端设计) · [快速启动](#快速启动) · [界面速览](#界面速览) · [订单 API 演示](docs/投递验收.md#订单演示)
+
+## AI 管理助手
+
+在管理端打开 **AI 管理助手**，一句话可以同时查询经营报表和设备告警。
+
+![AI 管理助手对话同时展示充电量、订单量与设备告警](docs/images/admin-ai-assistant.png)
+
+*管理端演示数据*
+
+1. 问「本月每天充电量和订单量」，点击报表数字核对订单明细。经营指标还包括实收和退款，可按站点或日期分组。
+2. 问「1 号桩最近有哪些告警」，查看设备状态、最后心跳与故障码说明。
+3. 问「有哪些待处理工单」了解进度。查看设备告警后也可以追问「给它起草一份巡检工单」，核对草稿并点击确认，正式工单随即进入台账。
+
+<details>
+<summary>查看待确认的巡检工单</summary>
+
+![设备告警与巡检工单草稿，含确认创建按钮](docs/images/admin-ai-ticket-draft.png)
+
+</details>
+
+DeepSeek 通过 Spring AI 选择已注册的业务工具。Java 校验参数，MyBatis 按支付口径汇总订单。员工确认后，后端在同一个事务中创建工单并把工单号写回草稿。重复确认会返回已有单号。 [实现说明](docs/AI运维助手.md) · [本地预览](#只预览界面)
+
+<details>
+<summary>配置 DeepSeek 并运行标注评估</summary>
+
+在启动后端的 PowerShell 中设置 `DEEPSEEK_API_KEY`，默认调用 `deepseek-flash`。 [DeepSeek API 控制台](https://platform.deepseek.com/api_keys) · [后端启动步骤](#启动真实业务后端)
+
+```powershell
+$env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'DeepSeek API Key' -AsSecureString)).Password
+```
+
+模型问句解析可用虚构站点运行标注评估。MySQL 集成测试独立核对统计值和订单明细。
+
+```bash
+mvn test "-Dtest=AnalyticsQuestionLiveEvalTest" "-Danalytics.eval=true"
+```
+
+</details>
 
 ## 界面速览
 
@@ -23,31 +61,6 @@ ChargeOps 是一个 Java 后端实践项目，提供充电站管理后台和车�
 | 钱包冻结与结算 | 建单冻结预估金额，结算生成分段账单，支付在同一事务内解冻、扣款并写流水。退款金额以实付为上限。[代码导读](docs/核心代码导读.md) |
 | 电表异常挂账 | 保留原始读数和异常原因。运营人员核对后可免收费关单，状态变更、资金解冻和操作记录在同一事务提交。[订单 API 演示](docs/投递验收.md#订单演示) |
 | 站点详情缓存 | 逻辑过期后先返回旧快照，由持锁线程异步刷新。站点变更提交后撤销快照和重建锁。[缓存设计](docs/设计决策.md#30-站点详情用-cache-aside写路径只在数据库提交后删缓存) |
-
-## AI 管理助手
-
-在管理端侧栏打开 **AI 管理助手**，可以在同一段对话中提问和追问。
-
-- **经营问数**　问「本月每天充电量和订单量」。报表展示北京时间、支付口径和分组，点击数值核对订单。
-- **设备运维**　问「现在有哪些离线充电桩，1 号桩最近有哪些告警」。回复可附心跳、枪状态和故障码说明。
-- **运维工单**　问「有哪些待处理工单」，再追问「给 1 号桩起草一份巡检工单」。核对草稿并点击确认后，工单进入台账。
-
-Spring AI 将可用的业务工具交给 DeepSeek。Java 校验模型给出的参数，MyBatis 计算统计值并查询相应设备和工单。订单量、充电量、实收和退款分别按下单、结束、支付和退款日期统计。模型接收问题、近期对话及工具返回的汇总或运维摘要。
-
-在启动后端的终端设置 `DEEPSEEK_API_KEY`，默认调用 `deepseek-flash`。PowerShell 中可隐藏输入内容。
-
-```powershell
-$env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'DeepSeek API Key' -AsSecureString)).Password
-mvn spring-boot:run
-```
-
-没有配置密钥时，助手显示待配置状态。工作台统计、设备和工单页面仍可打开。管理端 Mock 可用演示数据体验完整交互。 [DeepSeek API 控制台](https://platform.deepseek.com/api_keys) · [接入与工单流程](docs/AI运维助手.md)
-
-配置密钥后，可以运行问题标注评估。评估只使用虚构站点。MySQL 集成测试独立核对统计值和订单明细。
-
-```bash
-mvn test "-Dtest=AnalyticsQuestionLiveEvalTest" "-Danalytics.eval=true"
-```
 
 ## 快速启动
 
