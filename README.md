@@ -48,9 +48,9 @@ mvn test "-Dtest=AnalyticsQuestionLiveEvalTest" "-Danalytics.eval=true"
 
 | 管理端 · 充电订单 | 车主端 H5 首页 |
 | --- | --- |
-| ![充电订单管理列表](docs/images/admin-orders.png) | ![车主端 H5 首页](docs/images/h5-home.png) |
+| ![连接本地后端的充电订单管理列表](docs/images/admin-orders-live.png) | ![连接本地后端的车主端 H5 首页](docs/images/h5-home-live.png) |
 
-截图来自前端 Mock 模式。可以按下面的命令单独预览界面，也可以连接后端演示真实的业务接口。
+两端均连接本地 ChargeOps 后端，订单、钱包和站点数据来自 MySQL 开发库。H5 使用预置账号「演示车主」，订单截图中的车主信息已遮挡。
 
 ## 后端设计
 
@@ -63,18 +63,6 @@ mvn test "-Dtest=AnalyticsQuestionLiveEvalTest" "-Danalytics.eval=true"
 | 站点详情缓存 | 逻辑过期后先返回旧快照，由持锁线程异步刷新。站点变更提交后撤销快照和重建锁。[缓存设计](docs/设计决策.md#30-站点详情用-cache-aside写路径只在数据库提交后删缓存) |
 
 ## 快速启动
-
-### 只预览界面
-
-准备 Node.js 22 和 pnpm 11，在项目根目录运行：
-
-```bash
-cd web
-pnpm install --frozen-lockfile
-pnpm dev:mock
-```
-
-[管理端 5173](http://127.0.0.1:5173/) 和 [车主端 5174](http://127.0.0.1:5174/) 会同时启动。Mock 演示账号为管理端 `admin`、车主端 `13800138000`，密码均为 `123456`。
 
 ### 启动真实业务后端
 
@@ -101,7 +89,19 @@ mvn spring-boot:run
 
 </details>
 
-Flyway 初始化开发库后，可打开 [Swagger UI](http://localhost:8081/swagger-ui.html) 查看接口。另开一个终端，在 `web` 目录运行 `pnpm dev`，同时启动连接真实后端的管理端和车主端。开发库的车主演示账号为 `13900000001`，管理端仍为 `admin`，密码均为 `123456`。
+Flyway 初始化开发库后，可以查看和调试接口。 [Swagger UI](http://localhost:8081/swagger-ui.html)
+
+### 启动管理端和车主端
+
+准备 Node.js 22 和 pnpm 11，在另一个终端从项目根目录启动前端。
+
+```bash
+cd web
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+两端会连接到本地后端的 8081 端口。开发库预置账号为管理端 `admin`、车主端 `13900000001`，密码均为 `123456`。 [管理端 5173](http://127.0.0.1:5173/) · [车主端 5174](http://127.0.0.1:5174/)
 
 ## 测试与项目边界
 
