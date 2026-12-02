@@ -81,9 +81,6 @@ spring:
           min-idle: 4
           max-wait: 3000ms
 
-  # 这里没有 ai 块：模型跑在 Ollama 上，没有密钥。生产把 Ollama 部署在别的机器时，
-  # 设 CHARGE_OPS_OLLAMA_URL 指过去即可（见 application.yml）
-
 chargeops:
   # 漏配会让后台任务静默停用，因此在生产环境显式开启。
   scheduling:

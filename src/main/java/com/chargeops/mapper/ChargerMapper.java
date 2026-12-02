@@ -19,6 +19,12 @@ public interface ChargerMapper {
 
     Charger getById(@Param("id") Long id);
 
+    @Select("""
+            SELECT id FROM charger WHERE device_no = #{reference} OR name = #{reference}
+            ORDER BY id LIMIT 2
+            """)
+    List<Long> findIdsByReference(@Param("reference") String reference);
+
     /** 消除 N+1。{@code ids} 不能是空集合：{@code <foreach>} 展开成 {@code IN ()} 是语法错误，调用方必须先判空 */
     List<Charger> listByIds(@Param("ids") List<Long> ids);
 

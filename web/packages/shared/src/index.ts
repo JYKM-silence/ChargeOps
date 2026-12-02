@@ -226,3 +226,7 @@ export type {
   AnalyticsMetric, AnalyticsGrouping, AnalyticsPaymentScope, AnalyticsQuery, AnalyticsRow,
   AnalyticsReport, AnalyticsAskResult, AnalyticsDetailRequest, AnalyticsDetailRow,
 } from './types/analytics'
+export type {
+  AssistantStatus, AssistantHistory, AssistantQuestion, AssistantReply, AssistantDevice, AssistantMatches,
+  AssistantTicket, AssistantReference, AssistantTicketDraft,
+} from './types/assistant'

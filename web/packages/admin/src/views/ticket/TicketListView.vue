@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 运维工单列表，支持筛选和修改状态。 */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   DEFAULT_PAGE_SIZE_UI,
@@ -9,7 +10,7 @@ import {
   formatRelative,
   formatServerTime,
 } from '@chargeops/shared'
-import type { MaintenanceTicketVO, Option, Tone } from '@chargeops/shared'
+import type { MaintenanceTicketPageQuery, MaintenanceTicketVO, Option, Tone } from '@chargeops/shared'
 import { pageTickets, updateTicketStatus } from '@/api/maintenanceTicket'
 import { stationOptions } from '@/api/options'
 import { usePagedList } from '@/composables/usePagedList'
@@ -19,12 +20,33 @@ import FilterBar from '@/components/FilterBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusTag from '@/components/StatusTag.vue'
 
-const list = usePagedList<MaintenanceTicketVO, Record<string, unknown>>({
-  fetch: (query) => pageTickets(query as never),
+const route = useRoute()
+const router = useRouter()
+const list = usePagedList<MaintenanceTicketVO, MaintenanceTicketPageQuery & Record<string, unknown>>({
+  fetch: pageTickets,
   // 默认「全部工单按时间倒序」，不预设状态：运维进来最常见的动作是
   // 从全部里挑出待处理的那几条，预设 0 反而会让他看不到刚才跟过的单。
-  initial: { stationId: undefined, status: undefined, source: undefined },
+  initial: { stationId: undefined, status: undefined, source: undefined, ticketNo: undefined },
+  immediate: false,
 })
+
+watch(() => route.query.ticketNo, (value, previous) => {
+  if (route.name !== 'maintenance-ticket') return
+  const ticketNo = typeof value === 'string' ? value.trim().slice(0, 32) || undefined : undefined
+  if (previous !== undefined && list.filters.ticketNo === ticketNo) return
+  list.filters.ticketNo = ticketNo
+  void list.search()
+}, { immediate: true })
+
+async function resetFilters(): Promise<void> {
+  if (route.query.ticketNo) {
+    const query = { ...route.query }
+    delete query.ticketNo
+    list.filters.ticketNo = undefined
+    await router.replace({ query })
+  }
+  await list.reset()
+}
 
 const { options: stations } = useOptions<number>(stationOptions)
 
@@ -36,7 +58,7 @@ const hasFilter = computed(
   () =>
     list.filters.stationId !== undefined ||
     list.filters.status !== undefined ||
-    list.filters.source !== undefined,
+    list.filters.source !== undefined || Boolean(list.filters.ticketNo),
 )
 
 /* ── 状态推进 ─────────────────────────────────────────────────────────── */
@@ -99,13 +121,15 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
 
 <template>
   <div class="page">
+    <RouterLink class="assistant-link" to="/assistant">打开 AI 管理助手</RouterLink>
     <PagePanel flush>
       <FilterBar
         :dirty="list.dirty.value"
         :loading="list.loading.value"
         @search="list.search()"
-        @reset="list.reset()"
+        @reset="resetFilters()"
       >
+        <el-input v-model.trim="list.filters.ticketNo" placeholder="工单号" maxlength="32" clearable />
         <el-select v-model="list.filters.stationId" placeholder="全部站点" clearable filterable>
           <el-option
             v-for="opt in (stations as Option<number>[])"
@@ -234,7 +258,7 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
                 ? undefined
                 : '现有工单将在这里显示。'
             "
-            @retry="list.error.value ? list.reload() : list.reset()"
+            @retry="list.error.value ? list.reload() : resetFilters()"
           />
         </template>
       </el-table>
@@ -261,6 +285,8 @@ function reopenOf(status: number | null): { label: string; to: number } | null {
   flex-direction: column;
   gap: 16px;
 }
+
+.assistant-link { align-self: flex-start; color: var(--co-primary-strong); font-size: 13px; }
 
 .ticket-no {
   font-family: inherit;

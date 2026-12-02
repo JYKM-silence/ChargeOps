@@ -35,11 +35,14 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '工作台' },
       },
       {
-        path: 'analytics',
-        name: 'analytics',
-        component: () => import('@/views/analytics/AnalyticsView.vue'),
-        meta: { title: 'AI 经营问数' },
+        path: 'assistant',
+        name: 'assistant',
+        component: () => import('@/views/assistant/AssistantView.vue'),
+        meta: { title: 'AI 管理助手' },
       },
+      { path: 'analytics', redirect: { name: 'assistant' } },
+      { path: 'ai-assistant', redirect: { name: 'assistant' } },
+      { path: 'ai-ops', redirect: { name: 'assistant' } },
       {
         path: 'station',
         name: 'station',

@@ -259,10 +259,10 @@
             <version>${poi.version}</version>
         </dependency>
 
-        <!-- Spring AI 通过 Ollama 将经营问题解析为结构化查询。 -->
+        <!-- 通过 Spring AI 调用 DeepSeek，模型只看到助手显式注册的工具。 -->
         <dependency>
             <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-ollama</artifactId>
+            <artifactId>spring-ai-deepseek</artifactId>
         </dependency>
 
         <!-- ==================== 可观测性 ==================== -->

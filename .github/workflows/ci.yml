@@ -47,7 +47,7 @@ jobs:
       CHARGE_OPS_REDIS_PORT: "6379"
       CHARGE_OPS_REDIS_PASSWORD: "123456"
       CHARGE_OPS_REDIS_DB: "15"
-      # 经营问数解析测试注入模型替身，CI 无需启动 Ollama。
+      # CI 使用本地接口替身，无需 DeepSeek API 凭据。
 
     steps:
       - uses: actions/checkout@v4

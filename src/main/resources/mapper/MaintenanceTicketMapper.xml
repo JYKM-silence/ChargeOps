@@ -44,6 +44,13 @@
             <if test="source != null">
                 AND source = #{source}
             </if>
+            <if test="ticketNo != null and ticketNo != ''">
+                AND ticket_no = #{ticketNo}
+            </if>
+            <if test="alarmCode != null and alarmCode != ''">
+                AND EXISTS (SELECT 1 FROM charger_alarm alarm
+                    WHERE alarm.id = maintenance_ticket.alarm_id AND alarm.alarm_code = #{alarmCode})
+            </if>
         </where>
         ORDER BY create_time DESC, id DESC
     </select>

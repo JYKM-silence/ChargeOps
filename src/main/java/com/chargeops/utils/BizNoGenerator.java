@@ -45,6 +45,11 @@ public class BizNoGenerator {
         return next("WT", "chargeops:seq:txn");
     }
 
+    /** 运维工单号。 */
+    public String ticketNo() {
+        return next("MT", "chargeops:seq:ticket");
+    }
+
     private String next(String prefix, String keyPrefix) {
         String day = LocalDate.now().format(DAY);
         String key = keyPrefix + ":" + day;

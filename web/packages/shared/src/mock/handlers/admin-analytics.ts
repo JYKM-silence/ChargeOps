@@ -99,9 +99,9 @@ function buildReport(db: MockDb, query: AnalyticsQuery): AnalyticsReport {
   return { query, rows, stationName: query.stationId == null ? null : stationLabel(db, query.stationId) }
 }
 
-function askMock(db: MockDb, question: string, paymentScope: AnalyticsQuery['paymentScope']): AnalyticsAskResult {
+export function askMockAnalytics(db: MockDb, question: string, paymentScope: AnalyticsQuery['paymentScope']): AnalyticsAskResult {
   // 只解释可完整识别的示例格式，避免把无法识别的条件丢弃后返回更大范围的结果。
-  const match = /^(近(\d{1,3})天|本月|今天)(各站|按站点|每天|按天)?((?:订单量|充电量|实收金额|退款金额)(?:和(?:订单量|充电量|实收金额|退款金额))*)(?:[，,](从高到低|从低到高))?[？?]?$/
+  const match = /^(近(\d{1,3})天|本月|今天)(各站|按站点|每天|按天)?((?:订单量|充电量|实收金额|退款金额)(?:和(?:订单量|充电量|实收金额|退款金额))*)(?:[，,]?(从高到低|从低到高))?[？?]?$/
     .exec(question.replace(/\s/g, ''))
   if (!match) {
     return { report: null, clarification: '请补充要查询的指标和时间范围，可选择上方的问题示例。' }
@@ -154,7 +154,7 @@ export function adminAnalyticsHandlers(ctx: MockContext): RequestHandler[] {
         paymentScope?: AnalyticsQuery['paymentScope']
       }
       if (!question?.trim() || question.length > 300) return fail('请输入 1 至 300 字的经营问题')
-      return ok(askMock(ctx.db, question, paymentScope))
+      return ok(askMockAnalytics(ctx.db, question, paymentScope))
     })),
     http.post('/api/admin/analytics/details', ({ request }) => envelope(ctx, async () => {
       const guard = guardStaff(ctx, request)

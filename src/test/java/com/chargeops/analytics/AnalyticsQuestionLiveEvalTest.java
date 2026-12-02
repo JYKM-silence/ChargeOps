@@ -1,20 +1,13 @@
 package com.chargeops.analytics;
 
+import com.chargeops.assistant.DeepSeekClient;
 import com.chargeops.exception.ParamErrorException;
 import com.chargeops.mapper.StationMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.ollama.OllamaChatModel;
-import org.springframework.ai.ollama.api.OllamaApi;
-import org.springframework.ai.ollama.api.OllamaChatOptions;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 使用真实 Ollama 和虚构站点评估问句解析。聚合数据正确性由报表集成测试独立验证。 */
+/** 使用真实 DeepSeek 和虚构站点评估问句解析。聚合数据正确性由报表集成测试独立验证。 */
 class AnalyticsQuestionLiveEvalTest {
 
     private static final String LABELS = "/analytics/question-eval.json";
@@ -48,21 +41,13 @@ class AnalyticsQuestionLiveEvalTest {
 
     @Test
     @EnabledIfSystemProperty(named = "analytics.eval", matches = "true")
-    void reportParsingAccuracyWithLocalOllama() throws IOException {
-        String url = System.getProperty("analytics.eval.ollama-url",
-                System.getenv().getOrDefault("CHARGE_OPS_OLLAMA_URL", "http://localhost:11434"));
-        String name = System.getProperty("analytics.eval.model",
-                System.getenv().getOrDefault("CHARGE_OPS_OLLAMA_CHAT_MODEL", "qwen3:8b"));
-        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5)).build());
-        factory.setReadTimeout(Duration.ofSeconds(30));
-        var api = OllamaApi.builder().baseUrl(url)
-                .restClientBuilder(RestClient.builder().requestFactory(factory)).build();
-        var model = OllamaChatModel.builder().ollamaApi(api)
-                .options(OllamaChatOptions.builder().model(name).build()).build();
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("ollama", model);
-        var parser = new AnalyticsQuestionParser(beans.getBeanProvider(ChatModel.class), stationFixture(), CLOCK);
+    void reportParsingAccuracyWithDeepSeek() throws IOException {
+        String key = System.getenv().getOrDefault("DEEPSEEK_API_KEY", "");
+        assertThat(key.isBlank()).as("运行真实模型评估需要配置 DEEPSEEK_API_KEY").isFalse();
+        String url = System.getenv().getOrDefault("CHARGE_OPS_DEEPSEEK_BASE_URL", "https://api.deepseek.com");
+        String name = System.getenv().getOrDefault("CHARGE_OPS_DEEPSEEK_MODEL", "deepseek-flash");
+        var model = new DeepSeekClient(key, url, name, Duration.ofSeconds(15));
+        var parser = new AnalyticsQuestionParser(model, stationFixture(), CLOCK);
 
         int queryTotal = 0;
         int queryCorrect = 0;

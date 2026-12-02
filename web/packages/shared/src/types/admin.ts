@@ -806,6 +806,7 @@ export interface MaintenanceTicketPageQuery {
   chargerId?: number
   status?: number
   source?: number
+  ticketNo?: string
 }
 
 /** 改工单状态。后端只收 0 / 1 / 2，越界是 400。 */
