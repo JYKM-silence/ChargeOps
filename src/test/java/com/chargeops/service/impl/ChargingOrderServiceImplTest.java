@@ -696,7 +696,9 @@ class ChargingOrderServiceImplTest {
         assertThat(statusOf(orderId)).isEqualTo(OrderStatus.PENDING_PAY);
         assertAmount("75.00", wallet(memberId).getFrozenAmount(),
                 "★★ 结算只算账不动钱 —— 动钱的是支付那一步");
-        assertThat(segmentCount(orderId)).as("分段明细已落库").isEqualTo(1);
+        assertAmount("10.0000", jdbcTemplate.queryForObject(
+                "SELECT SUM(energy_kwh) FROM charging_segment WHERE order_id = ?", BigDecimal.class, orderId),
+                "已落库的分段电量合计");
 
         ChargingOrder pending = orderMapper.getById(orderId);
         assertAmount("12.00", pending.getEnergyFee(), "电费 10 度 × 1.20");
@@ -780,12 +782,14 @@ class ChargingOrderServiceImplTest {
         orderService.start(orderId, startDto("1000.0000"));
         orderService.end(orderId, endDto("1010.0000", 1));
         orderService.settle(orderId);
+        long originalSegmentCount = segmentCount(orderId);
+        assertThat(originalSegmentCount).as("首次结算已写入分段").isPositive();
 
         assertThatThrownBy(() -> orderService.settle(orderId))
                 .isInstanceOf(DataConflictException.class);
 
-        assertThat(segmentCount(orderId)).as("★★ 分段数必须还是 1 —— 重复结算不能翻倍计费")
-                .isEqualTo(1);
+        assertThat(segmentCount(orderId)).as("重复结算后的分段数与首次结算一致")
+                .isEqualTo(originalSegmentCount);
         assertAmount("15.00", orderMapper.getById(orderId).getTotalAmount(), "金额不能翻倍");
     }
 
