@@ -38,11 +38,11 @@ const emit = defineEmits<{ openDetails: [target: AnalyticsDetailTarget] }>()
       <li v-for="ticket in result.rows" :key="ticket.ticketNo" class="record">
         <div class="record-title"><strong>{{ ticket.title }}</strong><span>{{ ticket.status ?? '未知状态' }}</span></div>
         <p>{{ ticket.chargerName ?? '未关联设备' }} · {{ formatServerTime(ticket.createdAt) }}</p>
-        <RouterLink :to="{ name: 'maintenance-ticket', query: { ticketNo: ticket.ticketNo } }">{{ ticket.ticketNo }}</RouterLink>
+        <p>工单号 {{ ticket.ticketNo }}</p>
       </li>
     </ul>
     <p v-else>没有匹配的工单。</p>
-    <RouterLink v-if="result.total > result.rows.length" to="/maintenance-ticket">打开工单台账</RouterLink>
+    <p v-if="result.total > result.rows.length">已显示 {{ result.rows.length }} 条，可按工单号、设备或状态缩小范围。</p>
   </section>
 
   <details v-for="item in reply.references" :key="item.title" class="reference">

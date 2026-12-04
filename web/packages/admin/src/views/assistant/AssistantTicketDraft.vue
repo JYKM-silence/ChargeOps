@@ -30,7 +30,7 @@ async function confirm(): Promise<void> {
     <p class="meta">{{ draft.chargerName }} · 桩 #{{ draft.chargerId }}<template v-if="draft.alarmId"> · 告警 #{{ draft.alarmId }}</template></p>
     <p class="content">{{ draft.content }}</p>
     <div v-if="ticketNo" class="actions" role="status">
-      <RouterLink :to="{ name: 'maintenance-ticket', query: { ticketNo } }">查看工单 {{ ticketNo }}</RouterLink>
+      <span class="ticket-number">工单号 {{ ticketNo }}</span>
     </div>
     <template v-else>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -57,6 +57,6 @@ h4 { color: var(--co-text-1); font-size: 15px; overflow-wrap: anywhere; }
 .meta, small { font-size: 12px; color: var(--co-text-2); }
 .content { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--co-text-1); font-size: 13px; line-height: 1.7; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 12px; }
-.actions a { color: var(--co-primary-strong); font-size: 13px; font-weight: 650; }
+.ticket-number { color: var(--co-primary-strong); font-size: 13px; font-weight: 650; }
 .error { color: var(--co-danger-strong); font-size: 13px; }
 </style>

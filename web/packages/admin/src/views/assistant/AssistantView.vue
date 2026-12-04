@@ -197,8 +197,7 @@ onBeforeUnmount(() => request?.abort())
         <h3>管理入口</h3>
         <RouterLink to="/dashboard"><CoIcon name="dashboard" :size="18" /><span>经营概览</span><CoIcon name="chevron-right" :size="15" /></RouterLink>
         <RouterLink to="/charger"><CoIcon name="charger" :size="18" /><span>充电桩管理</span><CoIcon name="chevron-right" :size="15" /></RouterLink>
-        <RouterLink to="/maintenance-ticket"><CoIcon name="ticket" :size="18" /><span>运维工单台账</span><CoIcon name="chevron-right" :size="15" /></RouterLink>
-        <p>报表数值可查看订单明细。工单经确认后进入台账。</p>
+        <p>报表数值可查看订单明细。可在对话中查询工单或确认草稿。</p>
       </aside>
     </div>
 

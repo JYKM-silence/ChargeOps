@@ -72,10 +72,6 @@ const MENU: MenuGroup[] = [
     title: '交易',
     items: [{ path: '/order', title: '订单管理', icon: 'order' }],
   },
-  {
-    title: '运维',
-    items: [{ path: '/maintenance-ticket', title: '运维工单', icon: 'ticket' }],
-  },
 ]
 
 /**

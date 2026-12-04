@@ -127,12 +127,7 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/order/OrderDetailView.vue'),
         meta: { title: '订单详情', activeMenu: '/order' },
       },
-      {
-        path: 'maintenance-ticket',
-        name: 'maintenance-ticket',
-        component: () => import('@/views/ticket/TicketListView.vue'),
-        meta: { title: '运维工单' },
-      },
+      { path: 'maintenance-ticket', redirect: { name: 'assistant' } },
       {
         path: 'profile',
         name: 'profile',
