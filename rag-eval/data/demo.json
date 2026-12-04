@@ -1,0 +1,32 @@
+{
+  "para-billing-expensive": {
+    "candidates": [
+      {"source": "故障码说明.md", "section": "E-090 计费单元异常", "score": 0.82, "snippet": "用于电能表跳变、计费单元异常等故障排查。"},
+      {"source": "常见问题.md", "section": "计费金额和用户预期不一致", "score": 0.58, "snippet": "不同时段单价不同，跨时段的订单按实际充电时段分段计费。"}
+    ],
+    "answer_with_match": "先核对账单。跨时段充电会分段计费，每个时段按对应电价计算。",
+    "answer_without_match": "可以先查看电能表是否有跳变，再交由运营人员核查。"
+  },
+  "neg-warranty": {
+    "candidates": [
+      {"source": "常见问题.md", "section": "工单多久必须闭环", "score": 0.55, "snippet": "不同类型工单适用不同的闭环时间。"}
+    ],
+    "answer_with_match": "设备保修期是一年。",
+    "answer_without_match": "资料未说明设备的保修期，请查设备的合同或保修凭证。"
+  },
+  "faq-ticket-deadline": {
+    "candidates": [
+      {"source": "常见问题.md", "section": "工单多久必须闭环", "score": 0.91, "snippet": "安全类故障 24 小时内闭环，可用性故障 72 小时内闭环，其他一般故障一周内闭环。"}
+    ],
+    "answer_with_match": "安全类故障 24 小时内闭环，影响可用性的故障 72 小时内闭环，一般故障一周内闭环。",
+    "answer_without_match": "资料未说明具体闭环时间。"
+  },
+  "fu-ticket-deadline": {
+    "query": "通信中断故障对应的工单要多久闭环？",
+    "candidates": [
+      {"source": "常见问题.md", "section": "工单多久必须闭环", "score": 0.78, "snippet": "影响可用性的故障包括 E-021，24 小时内响应，72 小时内闭环。"}
+    ],
+    "answer_with_match": "通信中断属于影响可用性的故障，需在 72 小时内闭环。",
+    "answer_without_match": "资料未说明通信中断的闭环时间。"
+  }
+}
